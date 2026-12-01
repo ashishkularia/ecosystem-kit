@@ -60,7 +60,7 @@ STATS_MAX_BYTES = 2 * 1024 * 1024
 _call = {"hook": "", "event": "", "started": 0.0, "via": "direct"}
 
 
-def record(exit_code, out_bytes):
+def record(exit_code, *said):
     """Append this call to the stats log: which hook, on which event, how it
     ended, how much it said, how long it took. One JSON line, in the gitignored
     cache. Without it "which hooks earn their place" can only be answered by
@@ -83,7 +83,9 @@ def record(exit_code, out_bytes):
             "hook": _call["hook"],
             "event": _call["event"],
             "exit": exit_code,
-            "out": out_bytes,
+            # Measured in here, not by the caller: nothing about a hook's
+            # output may be able to raise outside this try.
+            "out": sum(len(str(text)) for text in said if text),
             "ms": int((time.time() - _call["started"]) * 1000),
             "via": _call["via"],
         }
@@ -103,16 +105,17 @@ def print_stats(days):
                 for line in f:
                     try:
                         row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(row, dict) or row.get("t", 0) < since:
-                        continue
-                    t = totals.setdefault(row.get("hook", "?"), [0, 0, 0, 0, 0])
+                        if row["t"] < since:
+                            continue
+                        ms, out = int(row.get("ms", 0)), int(row.get("out", 0))
+                    except (ValueError, TypeError, KeyError):
+                        continue      # a damaged row is skipped, not fatal
+                    t = totals.setdefault(str(row.get("hook", "?")), [0, 0, 0, 0, 0])
                     t[0] += 1
-                    t[1] += 1 if row.get("out") else 0
+                    t[1] += 1 if out else 0
                     t[2] += 1 if row.get("exit") == 2 else 0
-                    t[3] += row.get("ms", 0)
-                    t[4] += row.get("out", 0)
+                    t[3] += ms
+                    t[4] += out
         except OSError:
             continue
     if not totals:
@@ -127,7 +130,7 @@ def fail(hook_name, message):
     """Apply the fail-open/fail-closed policy for an engine-level failure."""
     print(f"[ecosystem-kit] {hook_name}: {message}", file=sys.stderr)
     code = 2 if hook_name in BLOCKING_HOOKS else 0
-    record(code, len(message))
+    record(code, message)
     sys.exit(code)
 
 
@@ -234,7 +237,7 @@ def emit(exit_code, stdout, stderr):
     STDERR to the model; guards write block reasons to stdout, so mirror stdout
     onto stderr when there is no stderr, otherwise the block reads as
     'No stderr output'."""
-    record(exit_code, len(stdout or "") + len(stderr or ""))
+    record(exit_code, stdout, stderr)
     if stdout:
         print(stdout, end="")
     if stderr:
