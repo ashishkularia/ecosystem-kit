@@ -7,6 +7,10 @@ the hook file if the daemon is unavailable.
 Usage (wired from .claude/settings.json):
     python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/_client.py" <hook_name>
 
+Every call is recorded in .memory/cache/hook-stats.jsonl (see record()); read
+it back with:
+    python3 .claude/hooks/_client.py --stats [days]
+
 $CLAUDE_PROJECT_DIR is set by Claude Code to the project root on every hook
 run, making the wiring independent of the session's current working directory.
 The engine itself derives its paths from realpath(__file__), so this file
@@ -45,12 +49,86 @@ except Exception:
         "guard_dangerous_commands", "secret_scanner",
         "guard_protected_merge", "docs_contract",
     }
+try:
+    from _constants import MEMORY_DIR
+    STATS_FILE = os.path.join(MEMORY_DIR, "cache", "hook-stats.jsonl")
+except Exception:
+    STATS_FILE = ""
+STATS_MAX_BYTES = 2 * 1024 * 1024
+
+# The call being served, for record(): filled in by main().
+_call = {"hook": "", "event": "", "started": 0.0, "via": "direct"}
+
+
+def record(exit_code, out_bytes):
+    """Append this call to the stats log: which hook, on which event, how it
+    ended, how much it said, how long it took. One JSON line, in the gitignored
+    cache. Without it "which hooks earn their place" can only be answered by
+    mining session transcripts.
+
+    Recording is bookkeeping, never a gate: any failure here is swallowed, so
+    a hook's outcome cannot depend on whether its statistics could be written.
+    One earlier generation is kept when the log reaches STATS_MAX_BYTES."""
+    if not STATS_FILE or not _call["hook"]:
+        return
+    try:
+        os.makedirs(os.path.dirname(STATS_FILE), exist_ok=True)
+        try:
+            if os.path.getsize(STATS_FILE) > STATS_MAX_BYTES:
+                os.replace(STATS_FILE, STATS_FILE + ".1")
+        except OSError:
+            pass
+        row = {
+            "t": int(time.time()),
+            "hook": _call["hook"],
+            "event": _call["event"],
+            "exit": exit_code,
+            "out": out_bytes,
+            "ms": int((time.time() - _call["started"]) * 1000),
+            "via": _call["via"],
+        }
+        with open(STATS_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:
+        pass
+
+
+def print_stats(days):
+    """`_client.py --stats [days]`: per-hook totals from the stats log."""
+    since = time.time() - days * 86400
+    totals = {}
+    for path in (STATS_FILE + ".1", STATS_FILE):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(row, dict) or row.get("t", 0) < since:
+                        continue
+                    t = totals.setdefault(row.get("hook", "?"), [0, 0, 0, 0, 0])
+                    t[0] += 1
+                    t[1] += 1 if row.get("out") else 0
+                    t[2] += 1 if row.get("exit") == 2 else 0
+                    t[3] += row.get("ms", 0)
+                    t[4] += row.get("out", 0)
+        except OSError:
+            continue
+    if not totals:
+        print(f"no hook calls recorded in the last {days} days ({STATS_FILE or 'no stats file'})")
+        return
+    print(f"{'hook':28s} {'calls':>6s} {'spoke':>6s} {'blocked':>7s} {'avg_ms':>6s} {'out_kb':>6s}   (last {days} days)")
+    for hook, (calls, spoke, blocked, ms, out) in sorted(totals.items(), key=lambda kv: -kv[1][0]):
+        print(f"{hook:28s} {calls:6d} {spoke:6d} {blocked:7d} {ms // calls:6d} {out // 1024:6d}")
 
 
 def fail(hook_name, message):
     """Apply the fail-open/fail-closed policy for an engine-level failure."""
     print(f"[ecosystem-kit] {hook_name}: {message}", file=sys.stderr)
-    sys.exit(2 if hook_name in BLOCKING_HOOKS else 0)
+    code = 2 if hook_name in BLOCKING_HOOKS else 0
+    record(code, len(message))
+    sys.exit(code)
 
 
 def try_daemon(hook_name, payload_str):
@@ -156,6 +234,7 @@ def emit(exit_code, stdout, stderr):
     STDERR to the model; guards write block reasons to stdout, so mirror stdout
     onto stderr when there is no stderr, otherwise the block reads as
     'No stderr output'."""
+    record(exit_code, len(stdout or "") + len(stderr or ""))
     if stdout:
         print(stdout, end="")
     if stderr:
@@ -171,6 +250,13 @@ def main():
         sys.exit(1)
 
     hook_name = sys.argv[1]
+    if hook_name == "--stats":
+        try:
+            days = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+        except ValueError:
+            days = 30
+        print_stats(days)
+        sys.exit(0)
 
     payload_str = ""
     if not sys.stdin.isatty():
@@ -178,6 +264,12 @@ def main():
             payload_str = sys.stdin.read()
         except Exception:
             pass
+
+    _call.update(hook=hook_name, started=time.time(), via="daemon")
+    try:
+        _call["event"] = str(json.loads(payload_str).get("hook_event_name", "")) if payload_str else ""
+    except Exception:
+        pass
 
     success, exit_code, stdout, stderr = try_daemon(hook_name, payload_str)
     if success:
@@ -188,6 +280,7 @@ def main():
         if success:
             emit(exit_code, stdout, stderr)
 
+    _call["via"] = "direct"
     fallback_direct(hook_name, payload_str)
 
 
