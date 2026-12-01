@@ -10,30 +10,46 @@
 # local main went one commit ahead every Monday, the next PR merge on GitHub
 # made it DIVERGE, and kit-propagate refuses to run unless the kit checkout is
 # on a synced main. 19 of its runs aborted for exactly that, against 8 that
-# worked — propagation failed more often than it succeeded, and only the owner
-# could clear it, by hand, every week. Two tools each correct alone; the seam
-# between them failed silently.
+# worked. Two tools each correct alone; the seam between them failed silently.
 #
-# So the SCRIPT (not the model) creates `chore/hygiene-<date>`, and the model
-# commits there. The model still cannot push: its --allowedTools grant has no
-# network and no safe-push. Afterwards the script pushes via safe-push and
-# opens the PR, then puts the checkout back on its default branch. Owner still
-# merges. Nothing ever writes to main.
+# WORKS IN A THROWAWAY WORKTREE, NEVER IN THE LIVE CHECKOUT (2026-12-01). The
+# branch used to be cut inside the owner's checkout, so the run needed that
+# checkout to be on its default branch with a clean .memory/. It almost never
+# was: from 2026-09-07 to 2026-11-30, 62 of 83 repo-runs were skipped for one
+# of those two reasons and only 9 produced a PR. Four more parked the checkout
+# on the hygiene branch with an uncommitted diary, which then blocked every
+# later week. STATE.md went 6 to 13 weeks unvalidated in four repos while the
+# cron log said "[skip]".
+#
+# Now the script fetches, cuts `chore/hygiene-<date>` from origin's default
+# branch into $HYGIENE_WORKTREES/hygiene-<repo>, and the model commits there.
+# Whatever state the live checkout is in is irrelevant, and nothing the run
+# leaves behind can land in it. The live checkout's path is handed to the
+# model read-only, for the reality checks that need untracked or running
+# state. The model still cannot push: its --allowedTools grant has no network
+# and no safe-push. The script pushes via safe-push and opens the PR. Owner
+# still merges. Nothing ever writes to main.
 #
 # Repo list comes from the shared machine registry (~/.claude/repo-registry,
 # one checkout path per line — manage with `pr-comment-poller register`).
 # Each repo opted in by being registered; this script just runs the loop.
+#
+# Exit status: 0 when every repo ran or was skipped for a stated reason, 1 when
+# any repo failed, 2 when the run could not start (no repos, no auth).
 set -uo pipefail
 
 CLAUDE="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
-REGISTRY="$HOME/.claude/repo-registry"
+REGISTRY="${HYGIENE_REGISTRY:-$HOME/.claude/repo-registry}"
+WORKTREES="${HYGIENE_WORKTREES:-$HOME/worktrees}"
+ROTATE="${MEMORY_ROTATE:-$HOME/.claude/bin/memory-rotate}"
+TOKEN_FILE="$HOME/.secrets/claude-oauth-token"
 
 # Headless auth: cron sessions cannot do interactive OAuth refresh (the first
 # hygiene run failed with "OAuth session expired and could not be refreshed").
 # Use the owner-provisioned long-lived token when present (`claude setup-token`
 # -> ~/.secrets/claude-oauth-token, chmod 600).
-if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -s "$HOME/.secrets/claude-oauth-token" ]; then
-  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.secrets/claude-oauth-token")"
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -s "$TOKEN_FILE" ]; then
+  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
   export CLAUDE_CODE_OAUTH_TOKEN
 fi
 
@@ -65,30 +81,31 @@ default_branch() {
   git -C "$1" branch --show-current
 }
 
-# Uncommitted state in the ONLY paths hygiene stages: .memory/, minus cache/.
-#
-# Scoped to .memory/ on purpose. Requiring a fully clean tree looked safer and
-# was worse: a repo with any work in progress would be skipped every week and
-# hygiene would silently stop happening there — the same class of failure this
-# whole change exists to remove (meritick was dirty on the very first real
-# dry-run). Unrelated dirt rides along harmlessly through checkout, because the
-# model stages .memory/ paths and nothing else.
-#
-# cache/ is excluded because the run log is written into it BY THIS SCRIPT, so
-# counting it as dirt makes hygiene trip over its own feet: the post-run check
-# sees the log, refuses to restore the default branch, and parks the checkout on
-# the hygiene branch. Kit-installed repos self-ignore cache/ (tracked
-# cache/.gitignore of `*` + `!.gitignore`), so it only bites where that
-# convention is missing — exactly where the damage would be silent.
+# Uncommitted state in the ONLY paths hygiene stages: .memory/, minus cache/
+# (transient machine state, self-ignored in kit-installed repos).
 memory_dirty() {
   [ -n "$(git -C "$1" status --porcelain -- .memory ':!.memory/cache')" ]
 }
 
-# Put the checkout back, and SAY SO if it will not go — a repo left parked on a
-# hygiene branch looks fine to every other tool and to the owner's next session.
-restore_branch() {
-  git -C "$1" checkout -q "$2" 2>/dev/null && return 0
-  echo "[WARN] $(basename "$1"): could not restore branch '$2' — checkout is on '$(git -C "$1" branch --show-current)'"
+# Can a headless session authenticate at all? One tiny request, before any
+# repo is touched. Through November 2026 the stored token was revoked and
+# every weekly run logged "[warn] claude exited non-zero" then "[ok] nothing
+# to commit" for a month: an auth failure reported as a quiet week.
+#
+# A dead stored token is not the end: the interactive login's credentials can
+# often still authenticate, so drop the token and try once more before giving
+# up. Either way, say which one happened.
+auth_ok() { ( cd "$HOME" && "$CLAUDE" -p "Reply with the single word OK." ) >/dev/null 2>&1; }
+preflight_auth() {
+  auth_ok && return 0
+  if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    unset CLAUDE_CODE_OAUTH_TOKEN
+    if auth_ok; then
+      echo "[WARN] auth: the token in $TOKEN_FILE is rejected; running on the interactive login instead — renew it with: claude setup-token"
+      return 0
+    fi
+  fi
+  echo "[FAIL] auth: headless claude cannot authenticate — no repo was touched. Log in (claude /login), then renew the cron token: claude setup-token > $TOKEN_FILE"
   return 1
 }
 
@@ -106,104 +123,135 @@ elif [ -f "$REGISTRY" ]; then
 fi
 if [ ${#REPOS[@]} -eq 0 ]; then
   echo "no repos: registry $REGISTRY is empty — register checkouts with: pr-comment-poller register <path>"
-  exit 1
+  exit 2
 fi
 
 TODAY=$(date +%F)
-BRANCH="chore/hygiene-${TODAY}"
-PROMPT="Weekly .memory hygiene run (headless, ${TODAY}). Work ONLY inside this repository's .memory/ directory, in this order:
-1. /state — revalidate .memory/STATE.md against the repository's reality and restamp its validation date; route surprises to ISSUES.md.
-2. /verify — work through .memory/VERIFY.md entries whose acceptance criteria can be checked read-only from here; tick what passes, annotate what fails. Never mutate live systems, never deploy, never call destructive tools.
-3. /summary — digest ISSUES + IDEAS + VERIFY + CHANGELOG into a top-3 'do next' list.
-4. Append a diary entry to .memory/diary/${TODAY}.md: what the hygiene run found, what changed, the top-3.
-5. Stage ONLY .memory/ paths and commit with message 'chore(memory): weekly hygiene ${TODAY}'. You are ALREADY on a dedicated hygiene branch that this script created and will push for you — commit on the branch you are on. Do NOT switch, create or delete branches, do NOT push, and do NOT touch the default branch. If the git state looks unusual in any way, write the diary entry and stop there."
+echo "=== weekly-hygiene ${TODAY} ==="
+if [ "$DRY" -eq 0 ]; then
+  preflight_auth || exit 2
+fi
 
+FAILED=0
 for repo in "${REPOS[@]}"; do
   name=$(basename "$repo")
   if [ ! -d "$repo/.memory" ] || ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
     echo "[skip] $name: no .memory or not a git repo"
     continue
   fi
-  gitdir=$(git -C "$repo" rev-parse --git-dir)
-  if [ -e "$gitdir/MERGE_HEAD" ] || [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
-    echo "[skip] $name: merge/rebase in progress"
-    continue
-  fi
-  # A hygiene branch is cut from where the checkout already sits, so it must
-  # sit somewhere sane: on the default branch, with nothing uncommitted. A
-  # dirty tree would land the owner's in-progress work in the hygiene commit,
-  # and a feature branch would cut the hygiene branch off unmerged work.
+  # Fetch first: the branch is cut from origin, so a stale origin ref is a
+  # stale base (the 2026-10-19 run started two commits behind for this reason).
+  git -C "$repo" fetch -q --prune origin 2>/dev/null \
+    || echo "[warn] $name: fetch failed — using the last known origin"
   base=$(default_branch "$repo")
-  cur=$(git -C "$repo" branch --show-current)
-  if [ "$cur" != "$base" ]; then
-    echo "[skip] $name: on '$cur', not default branch '$base'"
+  if ! git -C "$repo" rev-parse --verify -q "origin/$base" >/dev/null; then
+    echo "[skip] $name: no origin/$base to branch from"
     continue
   fi
-  if memory_dirty "$repo"; then
-    echo "[skip] $name: uncommitted .memory/ changes — hygiene would sweep them in"
-    continue
-  fi
-  # A hygiene branch that still exists means last week's PR is unmerged. Adding
-  # a second one stacks PRs that both rewrite the same ledgers and conflict.
-  if git -C "$repo" rev-parse --verify -q "$BRANCH" >/dev/null \
-     || git -C "$repo" rev-parse --verify -q "origin/$BRANCH" >/dev/null; then
-    echo "[skip] $name: $BRANCH already exists (PR pending?)"
-    continue
+
+  # An earlier hygiene PR the owner has not merged yet: add this week's commit
+  # to it rather than open a second PR. Two PRs rewriting the same ledgers
+  # conflict with each other, and skipping instead would stall the repo for as
+  # long as the first one sits there.
+  branch=$(git -C "$repo" for-each-ref --format='%(refname:lstrip=3)' \
+             'refs/remotes/origin/chore/hygiene-*' | sort | tail -1)
+  if [ -n "$branch" ]; then
+    start="origin/$branch"; reused=1
+  else
+    branch="chore/hygiene-${TODAY}"; start="origin/$base"; reused=0
   fi
 
   mkdir -p "$repo/.memory/cache"
   log="$repo/.memory/cache/hygiene-${TODAY}.log"
+  wt="$WORKTREES/hygiene-$name"
   if [ "$DRY" -eq 1 ]; then
-    echo "[dry]  $name: would run claude -p on $BRANCH in $repo (log: $log)"
+    echo "[dry]  $name: would run claude -p on $branch (from $start) in $wt (log: $log)"
     continue
   fi
 
-  if ! git -C "$repo" checkout -q -b "$BRANCH"; then
-    echo "[FAIL] $name: could not create $BRANCH"
+  # A worktree left by a crashed run is disposable by construction.
+  git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
+  git -C "$repo" worktree prune
+  mkdir -p "$WORKTREES"
+  if ! git -C "$repo" worktree add -q -B "$branch" "$wt" "$start" >>"$log" 2>&1; then
+    echo "[FAIL] $name: could not create worktree $wt on $branch (is that branch checked out somewhere? see $log)"
+    FAILED=1
     continue
   fi
-  before=$(git -C "$repo" rev-parse HEAD)
+  before=$(git -C "$wt" rev-parse HEAD)
+
+  # Mechanical pruning first, committed by the script: which history to keep
+  # is a rule, not a judgment, so the model is never asked to make it.
+  if [ -x "$ROTATE" ]; then
+    if "$ROTATE" "$wt" >>"$log" 2>&1 && memory_dirty "$wt"; then
+      git -C "$wt" add -- .memory >>"$log" 2>&1
+      git -C "$wt" commit -q -m "chore(memory): rotate old entries into the archive" >>"$log" 2>&1
+    fi
+  fi
+
+  PROMPT="Weekly .memory hygiene run (headless, ${TODAY}). You are in a throwaway git worktree of this repository, on the dedicated branch '${branch}', cut from the remote default branch. Work ONLY inside this worktree's .memory/ directory, in this order:
+1. /state — revalidate .memory/STATE.md against the repository's reality and restamp its validation date; route surprises to ISSUES.md. The owner's live checkout is at ${repo} and may be on another branch with work in progress: READ from it when a check needs untracked files or running state that a worktree does not have, and never write to it.
+2. /verify — work through .memory/VERIFY.md entries whose acceptance criteria can be checked read-only from here; tick what passes, annotate what fails. Never mutate live systems, never deploy, never call destructive tools.
+3. /summary — digest ISSUES + IDEAS + VERIFY + CHANGELOG into a top-3 'do next' list.
+4. Append a diary entry to .memory/diary/${TODAY}.md: what the hygiene run found, what changed, the top-3.
+5. Stage ONLY .memory/ paths and commit with message 'chore(memory): weekly hygiene ${TODAY}'. Commit on the branch you are on. Do NOT switch, create or delete branches, and do NOT push — this script pushes and opens the PR. Older entries may already have been moved into .memory/archive/ by an earlier commit on this branch: leave that as it is."
 
   echo "[run]  $name -> $log"
-  ( cd "$repo" && "$CLAUDE" "${ALLOWED_TOOLS[@]}" -p "$PROMPT" ) >> "$log" 2>&1 \
-    || echo "[warn] $name: claude exited non-zero (see $log)"
+  claude_rc=0
+  ( cd "$wt" && "$CLAUDE" "${ALLOWED_TOOLS[@]}" --add-dir "$repo" -p "$PROMPT" ) >> "$log" 2>&1 || claude_rc=$?
 
-  after=$(git -C "$repo" rev-parse HEAD)
-  if memory_dirty "$repo"; then
-    # Uncommitted leftovers: restoring the default branch would drag them
-    # along or fail outright. Stop, keep everything, and say where it is.
-    echo "[WARN] $name: uncommitted changes left on $BRANCH — checkout LEFT on that branch, resolve by hand"
-    continue
+  # Whatever the model wrote but did not commit is still this run's work, and
+  # in a fresh worktree it can be nothing else. Commit it rather than strand it
+  # (stranded diaries were what blocked three repos for weeks).
+  if memory_dirty "$wt"; then
+    git -C "$wt" add -- .memory >>"$log" 2>&1
+    git -C "$wt" commit -q -m "chore(memory): weekly hygiene ${TODAY}" >>"$log" 2>&1 \
+      && echo "[note] $name: the model left uncommitted .memory changes — committed by the script"
   fi
+  after=$(git -C "$wt" rev-parse HEAD)
+
   if [ "$before" = "$after" ]; then
-    restore_branch "$repo" "$base" && git -C "$repo" branch -q -D "$BRANCH"
-    echo "[ok]   $name: nothing to commit"
+    git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
+    [ "$reused" -eq 0 ] && git -C "$repo" branch -q -D "$branch" 2>/dev/null
+    if [ "$claude_rc" -ne 0 ]; then
+      echo "[FAIL] $name: claude exited $claude_rc and nothing was committed (see $log)"
+      FAILED=1
+    else
+      echo "[ok]   $name: nothing to commit"
+    fi
     continue
   fi
+  [ "$claude_rc" -ne 0 ] && echo "[warn] $name: claude exited $claude_rc — pushing what was committed (see $log)"
 
   # Push, then PR. Order matters and so does the failure handling: a pushed
-  # branch with no PR is an ORPHAN, and the skip above then treats this repo as
-  # "PR pending" forever — one hygiene run per repo, then silence. That exact
-  # trap bit kit-propagate on 2026-08-27, so name it loudly rather than
-  # swallowing it.
-  if ! "$SAFE_PUSH" -C "$repo" -u origin "$BRANCH" >>"$log" 2>&1; then
-    echo "[WARN] $name: commit made on $BRANCH but push FAILED — no PR (see $log)"
-    restore_branch "$repo" "$base"
+  # branch with no PR is an ORPHAN nobody is asked to merge. That exact trap
+  # bit kit-propagate on 2026-08-27, so name it loudly rather than swallow it.
+  if ! "$SAFE_PUSH" -C "$wt" -u origin "$branch" >>"$log" 2>&1; then
+    echo "[FAIL] $name: commit made on $branch but push FAILED — no PR; the commit is kept on the local branch (see $log)"
+    git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
+    FAILED=1
     continue
   fi
-  pr_body="Automated weekly \`.memory\` hygiene for ${TODAY}, by \`weekly-hygiene\`.
+  pr_body="Automated weekly \`.memory\` hygiene, by \`weekly-hygiene\`.
 
-Doc-only: touches nothing outside \`.memory/\`. STATE revalidated, VERIFY entries
-checked read-only, ISSUES/IDEAS/CHANGELOG digested, diary entry appended.
+Doc-only: touches nothing outside \`.memory/\`. Old ledger entries rotated into
+\`.memory/archive/\`, STATE revalidated, VERIFY entries checked read-only,
+ISSUES/IDEAS/CHANGELOG digested, diary entry appended.
 
 Run log: \`.memory/cache/hygiene-${TODAY}.log\` (gitignored).
 
-Merge is yours; next week's run skips this repo while this branch exists."
-  if pr_url=$( cd "$repo" && "$GH" pr create --base "$base" --head "$BRANCH" \
-                 --title "chore(memory): weekly hygiene ${TODAY}" --body "$pr_body" 2>&1 ); then
+Merge is yours. While this PR is open, later weekly runs add their commit here
+instead of opening another."
+  pr_url=$( cd "$wt" && "$GH" pr list --head "$branch" --state open --json url -q '.[0].url' 2>/dev/null )
+  if [ -n "$pr_url" ]; then
+    echo "[PR]   $name: updated $pr_url"
+  elif pr_url=$( cd "$wt" && "$GH" pr create --base "$base" --head "$branch" \
+                   --title "chore(memory): weekly hygiene ${TODAY}" --body "$pr_body" 2>&1 ); then
     echo "[PR]   $name: $pr_url"
   else
-    echo "[WARN] $name: branch $BRANCH PUSHED but PR creation failed — orphan branch, open the PR by hand: $pr_url"
+    echo "[FAIL] $name: branch $branch PUSHED but PR creation failed — orphan branch, open the PR by hand: $pr_url"
+    FAILED=1
   fi
-  restore_branch "$repo" "$base"
+  git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
 done
+exit "$FAILED"
