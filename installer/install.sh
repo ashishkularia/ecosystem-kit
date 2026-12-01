@@ -152,7 +152,32 @@ copy_md() { # copy_md SRC_DIR DST_DIR LABEL
 }
 copy_md "$KIT_ROOT/templates/commands" "$CLAUDE_DIR/commands" "commands"
 copy_md "$KIT_ROOT/templates/agents"   "$CLAUDE_DIR/agents"   "agents"
-copy_md "$KIT_ROOT/templates/skills"   "$CLAUDE_DIR/skills"   "skills"
+
+# A skill is a directory holding SKILL.md (and any supporting files); Claude
+# Code discovers nothing else under skills/. Same keep-existing rule, per file.
+copy_skills() {
+  local src="$KIT_ROOT/templates/skills" copied=0 kept=0 f rel
+  if [ ! -d "$src" ]; then
+    echo "  skills: (no templates shipped)"
+    return 0
+  fi
+  while IFS= read -r -d '' f; do
+    rel="${f#"$src/"}"
+    if [ -f "$CLAUDE_DIR/skills/$rel" ] && [ "$FORCE" -eq 0 ]; then
+      kept=$((kept+1))
+    else
+      mkdir -p "$CLAUDE_DIR/skills/$(dirname "$rel")"
+      cp "$f" "$CLAUDE_DIR/skills/$rel"
+      copied=$((copied+1))
+    fi
+  done < <(find "$src" -mindepth 2 -type f -print0 | sort -z)
+  if [ "$kept" -gt 0 ]; then
+    echo "  skills: $copied copied, $kept kept as-is (project-customized; --force overwrites)"
+  else
+    echo "  skills: $copied copied"
+  fi
+}
+copy_skills
 
 # ── 3. Memory roster (knowledge: seed ONLY where missing, never clobber) ─
 seeded=0 existing=0
