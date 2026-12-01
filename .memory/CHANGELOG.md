@@ -1,5 +1,26 @@
 # CHANGELOG — ecosystem-kit
 
+- 2026-12-01 — `weekly-hygiene` works in a throwaway worktree cut from
+  `origin/<default>`, never in the live checkout, so a checkout that is dirty
+  or on a feature branch no longer stops the run (62 of 83 repo-runs were
+  skipped for that between 2026-09-07 and 2026-11-30). It checks headless auth
+  before touching any repo, falls back from a rejected stored token to the
+  interactive login, commits what the model leaves uncommitted, adds to an
+  unmerged earlier hygiene PR instead of opening a second, and exits non-zero
+  on failure.
+- 2026-12-01 — New `tools/memory-rotate`: old CHANGELOG/DOCS-CHANGELOG
+  entries, long-closed ISSUES/IDEAS/VERIFY entries and all but the newest two
+  dated STATE sections move verbatim to `.memory/archive/<FILE>-<year>.md`.
+  Run by `weekly-hygiene`, configured by the new `memory_rotation` key.
+  DECISIONS, GOTCHAS and CONVENTIONS are never rotated.
+- 2026-12-01 — `session_boot` lists an always-load file larger than
+  `always_load_max_kb` (new key, default 24) by section with line numbers
+  instead of asking for it to be read whole.
+- 2026-12-01 — `guard_post_test` prints only when a test run failed, and
+  `docs_contract` prints its source-edit reminder once per pending obligation
+  instead of on every edit.
+- 2026-12-01 — `_client.py` records every hook call in
+  `.memory/cache/hook-stats.jsonl`; `_client.py --stats [days]` summarises it.
 - 2026-11-01 — `bootstrap-machine.sh`'s GitHub SSH step passes for a key
   GitHub accepts. GitHub answers `ssh -T` with exit 1 even then, and the
   script's `pipefail` carried that exit through the pipe into `grep`, so the

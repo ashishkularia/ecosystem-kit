@@ -2,6 +2,23 @@
 
 Format: `- [ ] YYYY-MM-DD — description (context)`
 
+- [ ] 2026-12-01 — OWNER ACTION after merging `feature/usage-driven-optimisation`:
+      run `bash tools/bootstrap-machine.sh` so `~/.claude/bin/` gets the new
+      `weekly-hygiene` and `memory-rotate` (cron runs the DEPLOYED copies), and
+      renew the cron token with `claude setup-token > ~/.secrets/claude-oauth-token`
+      (the stored one has been rejected since 2026-11-09; the new script falls
+      back to the interactive login and warns, but that login can expire too).
+- [ ] 2026-12-01 — Three live checkouts still carry an untracked hygiene diary
+      stranded by the old in-checkout runs: DevContainer `diary/2026-10-26.md`
+      (committed in that repo's own PR), grade5 `diary/2026-10-12.md`, meritick
+      `diary/2026-09-28.md`. They no longer block anything; each is a real
+      diary entry, so commit or delete them in their own repos.
+- [ ] 2026-12-01 — A hygiene branch that was squash-merged but not deleted on
+      origin would be reused by the next run (`weekly-hygiene` reuses any
+      `origin/chore/hygiene-*`), producing a PR that replays merged commits.
+      `prune-stale-branches` removes such branches daily and the owner deletes
+      on merge, so it has not happened; if it does, check for an OPEN PR on
+      the branch before reusing it.
 - [ ] 2026-10-20 — OWNER ACTION: redeploy `tools/kit-propagate` before the next
       cron run after merging the `feature/claude-md-kit-blocks` PR
       (`bash tools/bootstrap-machine.sh`). The cron job runs the DEPLOYED copy in
