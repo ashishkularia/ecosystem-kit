@@ -18,7 +18,9 @@
   instead of asking for it to be read whole.
 - 2026-12-01 — `guard_post_test` prints only when a test run failed, and
   `docs_contract` prints its source-edit reminder once per pending obligation
-  instead of on every edit.
+  instead of on every edit. `guard_post_test` also now recognises failing
+  Vitest, Playwright and Pest summaries it used to read as PASS (counts in a
+  different order, or with `risky`/`skipped` between them).
 - 2026-12-01 — `_client.py` records every hook call in
   `.memory/cache/hook-stats.jsonl`; `_client.py --stats [days]` summarises it.
 - 2026-11-01 — `bootstrap-machine.sh`'s GitHub SSH step passes for a key

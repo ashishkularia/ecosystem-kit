@@ -20,6 +20,19 @@
   differently each week. Entries move verbatim to a tracked archive, so the
   rule can be wrong without losing anything. DECISIONS, GOTCHAS and
   CONVENTIONS are excluded: an old decision binds as much as a new one.
+- 2026-12-01 — **`memory-rotate` prefers leaving an entry to moving it.** It
+  parses markdown people write by hand, and review showed how that goes wrong:
+  one unclosed code fence archived a whole file, and a date in a section title
+  archived live state. So an entry must open with a date, must mention no
+  recent date, and its file must have balanced fences and comments, or it
+  stays. A ledger that is a little too long costs tokens; a ledger missing
+  live entries costs trust in the tool, and nobody reads an archive to find
+  out.
+- 2026-12-01 — **A hygiene branch is reused only when it has an open PR.** The
+  first version reused any `origin/chore/hygiene-*`. A squash-merged PR leaves
+  such a branch behind when it is not deleted, and building on it replays
+  merged commits on a stale base. The ref existing says nothing; the open PR
+  is the fact that makes adding a commit the right move.
 - 2026-12-01 — **Large always-load files are indexed by section, not
   truncated or dropped from the list.** Truncating hides the later rules;
   removing the file from `always_load` loses the guarantee. A section index

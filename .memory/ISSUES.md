@@ -13,12 +13,28 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       (committed in that repo's own PR), grade5 `diary/2026-10-12.md`, meritick
       `diary/2026-09-28.md`. They no longer block anything; each is a real
       diary entry, so commit or delete them in their own repos.
-- [ ] 2026-12-01 — A hygiene branch that was squash-merged but not deleted on
-      origin would be reused by the next run (`weekly-hygiene` reuses any
-      `origin/chore/hygiene-*`), producing a PR that replays merged commits.
-      `prune-stale-branches` removes such branches daily and the owner deletes
-      on merge, so it has not happened; if it does, check for an OPEN PR on
-      the branch before reusing it.
+- [ ] 2026-12-01 — mylantite caps its CHANGELOG and DOCS-CHANGELOG at 100
+      one-liners by its own architecture test (`MemoryLedgerArchitectureTest`)
+      and treats `git log` as the history. `memory-rotate` finds nothing to
+      move there today, but its 90-day rule is a second, different policy for
+      the same files. Decide in that repo whether to set
+      `memory_rotation.enabled: false` in its `kit.json`; until then check
+      that a new `.memory/archive/` would not trip its ledger test.
+- [ ] 2026-12-01 — `weekly-hygiene` reads the registry with
+      `tr -d '[:space:]'`, so a registered path containing a space is mangled
+      and skipped as "not a git repo". Pre-existing, found in review; no
+      registered path has a space. A path given as an argument works.
+- [ ] 2026-12-01 — `weekly-hygiene` gives the model the live checkout with
+      `--add-dir`, and its `Edit`/`Write` grant reaches it: "read-only" is an
+      instruction in the prompt, not something enforced. No worse than
+      before (the run used to happen inside that checkout), but if the first
+      real runs show the model writing there, drop `--add-dir` and pass the
+      few facts `/state` needs another way.
+- [ ] 2026-12-01 — If the same-day hygiene branch already exists on origin
+      with no open PR (a PR merged and its branch left behind, on the same
+      day as a second run), the run cuts a fresh local branch of the same name
+      and its push is refused as a non-fast-forward. It reports `[FAIL]`;
+      nothing is lost. Not worth more than this note unless it happens.
 - [ ] 2026-10-20 — OWNER ACTION: redeploy `tools/kit-propagate` before the next
       cron run after merging the `feature/claude-md-kit-blocks` PR
       (`bash tools/bootstrap-machine.sh`). The cron job runs the DEPLOYED copy in
