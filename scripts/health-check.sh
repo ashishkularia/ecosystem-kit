@@ -320,6 +320,36 @@ PYEOF
   fi
 fi
 
+# ── 5b. Agents and skills Claude Code cannot load ───────────────────
+# A file in .claude/agents/ is registered as a subagent only if it opens with
+# frontmatter carrying `name` and `description`; a skill only if it is a
+# directory holding SKILL.md. Anything else sits there looking installed and
+# is never offered to a session. Until 2026-12-02 that described every agent
+# and skill the kit shipped, and nothing reported it. WARN, not ERR: such a
+# file may be deliberate reference material that a prompt reads by path.
+section "Agents and skills"
+unloadable=$(python3 - "$CLAUDE_DIR" <<'PYEOF'
+import glob, os, re, sys
+claude = sys.argv[1]
+bad = []
+for path in sorted(glob.glob(os.path.join(claude, "agents", "*.md"))):
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        continue
+    head = text[4:text.find("\n---", 4)] if text.startswith("---\n") and "\n---" in text[4:] else ""
+    if not (re.search(r"^name:\s*\S", head, re.M) and re.search(r"^description:\s*\S", head, re.M)):
+        bad.append("agents/" + os.path.basename(path))
+bad += ["skills/" + os.path.basename(p) for p in sorted(glob.glob(os.path.join(claude, "skills", "*.md")))]
+print(" ".join(bad))
+PYEOF
+)
+if [ -z "$unloadable" ]; then
+  ok "every agent has name/description frontmatter; every skill is a <name>/SKILL.md directory"
+else
+  warn "not loadable by Claude Code (agent without name/description frontmatter, or flat skill file): $unloadable"
+fi
+
 # ── 6. Diary staleness ──────────────────────────────────────────────
 section "Diary"
 

@@ -6,9 +6,11 @@
 # Refreshes ONLY:
 #   * engine        <kit>/engine/hooks/*.py   -> <target>/.claude/hooks/   (tests/ never installed)
 #   * scripts       <kit>/scripts/health-check.sh -> <target>/.claude/scripts/
-#   * skills        <kit>/templates/skills/*.md -> <target>/.claude/skills/
+#   * skills        <kit>/templates/skills/<name>/** -> <target>/.claude/skills/<name>/
 #   * commands      <kit>/templates/commands/*.md -> <target>/.claude/commands/  (UNCUSTOMIZED ONLY)
 #   * agents        <kit>/templates/agents/*.md   -> <target>/.claude/agents/    (UNCUSTOMIZED ONLY)
+#   * retired       commands/agents/skills the kit no longer ships are REMOVED, but only
+#                   while unmodified and unreferenced (installer/retire.py has the rules)
 #   * CLAUDE.md     kit-managed BLOCKS only (see "CLAUDE.md kit blocks" below)
 #   * kit-version   restamped
 #
@@ -25,15 +27,21 @@
 # and install.sh is skip-if-exists. `install.sh --force` would have delivered it
 # by clobbering every project customization — too blunt to use.
 #
-# The fix distinguishes "stale" from "customized" using a baseline the kit
-# already records: .claude/kit-version names the kit COMMIT the target was
-# installed/updated from, and update.sh runs inside the kit repo, which has that
-# commit's history. So:
+# The fix distinguishes "stale" from "customized" by asking the kit's own
+# history: update.sh runs inside the kit repo, so it can tell whether a target
+# file is byte-identical to ANY version the kit has ever committed at that path.
 #
-#   target == current kit template   -> nothing to do
-#   target == template AT that commit -> untouched since install; safe to refresh
-#   target differs from both          -> project customized it; LEAVE IT, report
-#   no usable baseline                -> assume customized; LEAVE IT, report
+#   target == current kit template        -> nothing to do
+#   target == some earlier kit version    -> untouched by the project; refresh
+#   target matches no kit version         -> project customized it; LEAVE IT, report
+#   kit history unavailable (shallow)     -> matches nothing; LEAVE IT, report
+#
+# Any version, not one baseline commit (2026-12-02). The first design compared
+# against the single commit in .claude/kit-version, and that stamp advances on
+# every update. So a file skipped once — for any reason — was one version
+# behind the baseline from then on, matched neither it nor the current
+# template, and was reported as "customized" for good, though no one had ever
+# edited it.
 #
 # Conservative by construction: every ambiguous case leaves the project's file
 # alone. A project that WANTS the kit version back runs install.sh --force.
@@ -82,22 +90,13 @@ CHANGED=0
 UNCHANGED=0
 CUSTOMIZED=0
 
-# The kit commit this target was last installed/updated from — the baseline for
-# telling a stale kit file apart from a project-customized one. Line 2 of
-# kit-version reads "# updated YYYY-MM-DD from kit commit <sha>".
-INSTALLED_COMMIT=""
-if [ -f "$CLAUDE_DIR/kit-version" ]; then
-  INSTALLED_COMMIT="$(sed -n 's/.*from kit commit \([0-9a-f][0-9a-f]*\).*/\1/p' \
-                      "$CLAUDE_DIR/kit-version" | head -1)"
-fi
-# A sha we cannot resolve is no baseline at all — treat it as absent rather than
-# letting `git show` failures read as "unmodified".
-if [ -n "$INSTALLED_COMMIT" ] \
-   && ! git -C "$KIT_ROOT" rev-parse --verify -q "${INSTALLED_COMMIT}^{commit}" >/dev/null 2>&1; then
-  echo "  NOTE     kit-version names commit $INSTALLED_COMMIT, which this kit checkout does not have"
-  echo "           (shallow clone or rewritten history) — commands/agents will be left in place"
+# Telling a stale kit file from a customized one needs the kit's history. A
+# shallow or history-less kit checkout has none, and every command and agent
+# then reads as customized: say so once, up front, instead of per file.
+if [ -z "$(git -C "$KIT_ROOT" log --format=%H -n 2 HEAD -- templates 2>/dev/null | sed -n 2p)" ]; then
+  echo "  NOTE     this kit checkout has little or no template history (shallow clone?) —"
+  echo "           commands and agents that differ from the kit's will be left in place"
   echo ""
-  INSTALLED_COMMIT=""
 fi
 
 refresh_file() { # refresh_file SRC DST REL_LABEL
@@ -115,10 +114,22 @@ refresh_file() { # refresh_file SRC DST REL_LABEL
   fi
 }
 
+kit_shipped_this() { # kit_shipped_this KIT_REL_PATH FILE -> 0 when FILE is byte-identical to a version the kit committed there
+  local blob versions
+  blob="$(git -C "$KIT_ROOT" hash-object --no-filters -- "$2" 2>/dev/null)" || return 1
+  [ -n "$blob" ] || return 1
+  # Into a variable, not a pipe into `grep -q`: under pipefail, grep exiting at
+  # its first match kills `git log` with SIGPIPE and the pipeline reads as a
+  # failure — exactly when the answer is yes.
+  versions="$(git -C "$KIT_ROOT" log --format= --raw --no-abbrev --no-renames HEAD -- "$1" 2>/dev/null)" || return 1
+  case "$versions" in *"$blob"*) return 0 ;; esac
+  return 1
+}
+
 refresh_seeded_file() { # refresh_seeded_file SRC DST REL_LABEL KIT_REL_PATH
   # For project-OWNED files (commands, agents): refresh only while the target is
-  # still byte-identical to the kit template it was installed from. See the
-  # header. Every ambiguous case leaves the project's file untouched.
+  # still byte-identical to a version the kit shipped. See the header. Every
+  # ambiguous case leaves the project's file untouched.
   local src="$1" dst="$2" label="$3" kit_rel="$4"
 
   if [ ! -f "$dst" ]; then
@@ -131,30 +142,14 @@ refresh_seeded_file() { # refresh_seeded_file SRC DST REL_LABEL KIT_REL_PATH
     UNCHANGED=$((UNCHANGED+1))
     return
   fi
-  if [ -z "$INSTALLED_COMMIT" ]; then
-    echo "  KEPT     $label (no baseline to compare against — assumed customized)"
-    CUSTOMIZED=$((CUSTOMIZED+1))
-    return
-  fi
-
-  local baseline
-  baseline="$(mktemp)" || { echo "  KEPT     $label (mktemp failed)"; CUSTOMIZED=$((CUSTOMIZED+1)); return; }
-  if git -C "$KIT_ROOT" show "$INSTALLED_COMMIT:$kit_rel" > "$baseline" 2>/dev/null; then
-    if cmp -s "$baseline" "$dst"; then
-      cp "$src" "$dst"
-      echo "  UPDATED  $label"
-      CHANGED=$((CHANGED+1))
-    else
-      echo "  KEPT     $label (customized in this project)"
-      CUSTOMIZED=$((CUSTOMIZED+1))
-    fi
+  if kit_shipped_this "$kit_rel" "$dst"; then
+    cp "$src" "$dst"
+    echo "  UPDATED  $label"
+    CHANGED=$((CHANGED+1))
   else
-    # The kit did not ship this file at that commit, yet the target has it and
-    # it differs — a project-authored file that happens to share a kit name now.
-    echo "  KEPT     $label (project-authored; kit did not ship it at $INSTALLED_COMMIT)"
+    echo "  KEPT     $label (customized in this project)"
     CUSTOMIZED=$((CUSTOMIZED+1))
   fi
-  rm -f "$baseline"
 }
 
 # ── Engine refresh (.claude/hooks/) ─────────────────────────────────
@@ -203,11 +198,17 @@ fi
 # ── Skills refresh (.claude/skills/) ────────────────────────────────
 echo ""
 echo "Skills (.claude/skills/):"
+# A skill is a DIRECTORY holding SKILL.md (plus any supporting files). Claude
+# Code discovers nothing else under skills/: the flat `skills/<name>.md` files
+# the kit shipped until 2026-12-02 were never listed as skills, only read when
+# another prompt named their path.
 if [ -d "$KIT_ROOT/templates/skills" ]; then
   mkdir -p "$CLAUDE_DIR/skills"
-  for f in "$KIT_ROOT"/templates/skills/*.md; do
-    refresh_file "$f" "$CLAUDE_DIR/skills/$(basename "$f")" ".claude/skills/$(basename "$f")"
-  done
+  while IFS= read -r -d '' f; do
+    rel="${f#"$KIT_ROOT/templates/skills/"}"
+    mkdir -p "$CLAUDE_DIR/skills/$(dirname "$rel")"
+    refresh_file "$f" "$CLAUDE_DIR/skills/$rel" ".claude/skills/$rel"
+  done < <(find "$KIT_ROOT/templates/skills" -mindepth 2 -type f -print0 | sort -z)
 else
   echo "  (kit ships no skill templates)"
 fi
@@ -298,7 +299,51 @@ for name in missing:
 PYEOF
 
 # ── Commands and agents refresh (uncustomized only) ─────────────────
-for pair in "commands:.claude/commands" "agents:.claude/agents"; do
+# A command and the kit agents it names are adopted TOGETHER or not at all.
+# The kit's /dev says "spawn the `reviewer` subagent" and expects the report
+# the kit's reviewer writes; a project's own older /dev reads a conductor that
+# expects the report ITS reviewer wrote. Delivering one half leaves a process
+# that refers to things the other half no longer provides. On 2026-12-02 a
+# rehearsal against the six installed repos found both halves of that: three
+# would have received the new /dev beside their own unregistered reviewer, and
+# one the new reviewer beside its own /dev.
+#
+# So for each kit command that names kit agents: if the project customized ANY
+# member of that group, no member is refreshed. The project keeps its whole
+# existing process, which still works, and the report names the file to
+# resolve. Adopting the kit's version of that file releases the rest on the
+# next run.
+is_customized() { # is_customized KIT_REL_PATH -> 0 when the project's copy matches no version the kit shipped
+  local dst="$CLAUDE_DIR/${1#templates/}"
+  [ -f "$dst" ] && ! cmp -s "$KIT_ROOT/$1" "$dst" && ! kit_shipped_this "$1" "$dst"
+}
+HELD=""   # lines of "<kind>/<file>|<the customized member>|<the command>"
+if [ -d "$KIT_ROOT/templates/commands" ] && [ -d "$KIT_ROOT/templates/agents" ]; then
+  for cmd in "$KIT_ROOT"/templates/commands/*.md; do
+    members=("commands/$(basename "$cmd")")
+    for agent in "$KIT_ROOT"/templates/agents/*.md; do
+      stem="$(basename "$agent" .md)"
+      if grep -q "\`$stem\`" "$cmd"; then members+=("agents/$stem.md"); fi
+    done
+    [ "${#members[@]}" -gt 1 ] || continue
+    culprit=""
+    for m in "${members[@]}"; do
+      if is_customized "templates/$m"; then culprit="$m"; break; fi
+    done
+    [ -n "$culprit" ] || continue
+    for m in "${members[@]}"; do
+      HELD+="$m|$culprit|$(basename "$cmd" .md)"$'\n'
+    done
+  done
+fi
+held_by() { # held_by <kind>/<file> -> prints "<customized member>|<command>", returns 0 when the file is held back
+  local line
+  while IFS= read -r line; do
+    case "$line" in "$1|"*) printf '%s' "${line#*|}"; return 0 ;; esac
+  done <<< "$HELD"
+  return 1
+}
+for pair in "agents:.claude/agents" "commands:.claude/commands"; do
   kind="${pair%%:*}"
   echo ""
   echo "Commands/agents (${kind}):"
@@ -306,13 +351,37 @@ for pair in "commands:.claude/commands" "agents:.claude/agents"; do
     mkdir -p "$CLAUDE_DIR/$kind"
     for f in "$KIT_ROOT/templates/$kind"/*.md; do
       base="$(basename "$f")"
-      refresh_seeded_file "$f" "$CLAUDE_DIR/$kind/$base" ".claude/$kind/$base" \
-                          "templates/$kind/$base"
+      dst="$CLAUDE_DIR/$kind/$base"
+      if [ -f "$dst" ] && ! cmp -s "$f" "$dst" && why="$(held_by "$kind/$base")" \
+         && [ "${why%%|*}" != "$kind/$base" ]; then
+        echo "  KEPT     .claude/$kind/$base (adopted together with the rest of /${why##*|} or not at all, and this project customized .claude/${why%%|*})"
+        CUSTOMIZED=$((CUSTOMIZED+1))
+        continue
+      fi
+      refresh_seeded_file "$f" "$dst" ".claude/$kind/$base" "templates/$kind/$base"
     done
   else
     echo "  (kit ships no $kind templates)"
   fi
 done
+
+# ── Retired commands / agents / skills ──────────────────────────────
+# Runs AFTER the refresh above on purpose: a command the kit rewrote no longer
+# mentions the files it used to depend on, and that is what frees them to go.
+# Like the CLAUDE.md step below, a failure here warns and moves on. It does not
+# depend on the kit-version stamp, so a run that failed, or a file kept today
+# because something still refers to it, is simply looked at again next time.
+echo ""
+echo "Retired (no longer shipped by the kit):"
+RETIRED=0
+if retire_out="$(python3 "$SCRIPT_DIR/retire.py" "$KIT_ROOT" "$TARGET_DIR" 2>&1)"; then
+  printf '%s\n' "$retire_out" | grep -v '^@counts ' || true
+  retire_counts="$(printf '%s\n' "$retire_out" | sed -n 's/^@counts //p')"
+  n="$(printf '%s' "$retire_counts" | sed -n 's/^retired=\([0-9]*\).*/\1/p')"; RETIRED=$((RETIRED+${n:-0}))
+  n="$(printf '%s' "$retire_counts" | sed -n 's/.* kept=\([0-9]*\).*/\1/p')";   CUSTOMIZED=$((CUSTOMIZED+${n:-0}))
+else
+  echo "  WARN     retire step failed (update continues): $retire_out"
+fi
 
 # ── CLAUDE.md kit-managed blocks ────────────────────────────────────
 # The one place the updater edits a project-owned file; see the header and
@@ -356,12 +425,14 @@ KIT_COMMIT="$(git -C "$KIT_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unk
 # ── Summary ─────────────────────────────────────────────────────────
 cat <<EOF
 
-Update complete: $NEW new, $CHANGED updated, $UNCHANGED unchanged, $CUSTOMIZED kept (customized).
+Update complete: $NEW new, $CHANGED updated, $UNCHANGED unchanged, $RETIRED retired, $CUSTOMIZED kept (customized or still referenced).
 kit-version: $KIT_VERSION (kit commit $KIT_COMMIT)
 Untouched by design: .memory/, .claude/kit.json, settings*.json, and CLAUDE.md
 outside its <!-- kit:begin NAME --> ... <!-- kit:end NAME --> blocks.
 Commands/agents refresh only while still identical to the kit template they were
 installed from; anything this project edited is reported as KEPT and left alone.
+A file the kit no longer ships is removed only while unmodified AND unreferenced
+by anything this project keeps; otherwise it too is KEPT, with the reason.
 To deliberately adopt the kit version of a KEPT file: installer/install.sh --force.
 
 Next: restart the Claude Code session, then
