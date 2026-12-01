@@ -1,57 +1,50 @@
-# /security-audit - OWASP Security Audit
+---
+description: Audit this codebase, or one area of it, for security weaknesses against the project's own security references and the risk checklist. For reviewing only the current branch's changes, the built-in /security-review is the faster tool.
+argument-hint: "[area — e.g. auth, billing; omit for the whole codebase]"
+---
 
-## Description
-Executes the OWASP Top 10 security checklist against this project's codebase.
+Audit the security of: $ARGUMENTS (the whole codebase when no area is given).
 
-## Usage
-```
-/security-audit [scope]
-```
+This is a standing audit of code that already exists. To review only what the
+current branch changes, use the built-in `/security-review` instead and stop
+here.
 
-**Scope:** $ARGUMENTS
+## What to hold the code to
 
-- No scope: Full audit
-- Scope: specific domain (e.g., `auth`, `billing`, `exam-management`)
+1. Every security reference this project keeps. List `.memory/references/`
+   and read each doc about security, authorisation, isolation or the stack's
+   own hardening (for example an OWASP checklist or a per-user isolation
+   guide). Where a project has written its own, that outranks anything
+   generic below.
+2. The security dimension of `.memory/references/da-checklist.md`, and its
+   project-specific priorities.
+3. `.memory/CONVENTIONS.md` for the rules this repo enforces on authentication,
+   authorisation and data handling, and `.memory/GOTCHAS.md` for traps already
+   found.
 
-## Process
+If the project keeps none of its own references, work through the OWASP Top
+10 categories from what you know, applied to this stack (`kit.json` `stack`).
 
-### Step 1: Load Checklists
-Use the Read tool to load these reference files before proceeding:
-- `.memory/references/owasp-top10-checklist.md`
-- `.memory/references/per-user-isolation.md`
-- `.memory/references/laravel-security.md`
+## How to audit
 
-### Step 2: Execute Checks
+- Enumerate the surface first: every entry point in scope (routes, handlers,
+  jobs, webhooks, CLI commands), from the code and not from the docs, which
+  drift.
+- For each category, look for the weakness in the code, and where you find a
+  suspected one, try to demonstrate it against the running system or with a
+  test before reporting it. Where the project holds data that belongs to
+  someone, check ownership on every read and write path, in both directions.
+- Read-only. Never mutate production data, never run destructive commands,
+  never print a secret you come across: report where it is, not what it is.
 
-Work through the OWASP Top 10 checklist loaded in Step 1 from `.memory/references/owasp-top10-checklist.md`.
+## Report
 
-For each category (A01-A10):
-1. Read the verification steps from the checklist
-2. Execute each check against the codebase (use Grep, Glob, Read tools)
-3. For per-user isolation checks, also reference `.memory/references/per-user-isolation.md`
-4. For Laravel-specific checks, also reference `.memory/references/laravel-security.md`
-5. Record findings with severity (Critical/High/Medium/Low) and file:line references
+A table of categories with PASS, WARN or FAIL and a finding count, then the
+findings by severity (critical, high, medium, low). Each finding has
+`file:line`, what an attacker could do, whether you **demonstrated** it or
+**read** it in the code, and a concrete fix. End with what you did not cover.
 
-### Step 3: Generate Report
-```markdown
-## Security Audit Report
-Date: [date]
-Scope: [full / specific domain]
-Auditor: security-audit
-
-### Summary
-| Category | Status | Findings |
-|----------|--------|----------|
-| A01: Broken Access Control | PASS/WARN/FAIL | [count] |
-| A02: Cryptographic Failures | PASS/WARN/FAIL | [count] |
-| ... | ... | ... |
-
-### Critical Findings
-[List with file:line references]
-
-### High Findings
-[List with file:line references]
-
-### Recommendations
-[Prioritized action items]
-```
+Record critical and high findings in `.memory/ISSUES.md` unless they are fixed
+in this session. Fixing is a separate change: propose it, and take anything
+beyond a trivial fix through `/dev`, where a security change is critical
+ceremony.
