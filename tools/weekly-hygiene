@@ -49,11 +49,53 @@ TOKEN_FILE="$HOME/.secrets/claude-oauth-token"
 
 # Headless auth: cron sessions cannot do interactive OAuth refresh (the first
 # hygiene run failed with "OAuth session expired and could not be refreshed").
-# Use the owner-provisioned long-lived token when present (`claude setup-token`
-# -> ~/.secrets/claude-oauth-token, chmod 600).
+# Use the owner-provisioned long-lived token when present: run
+# `claude setup-token` and save the token it prints to
+# ~/.secrets/claude-oauth-token, chmod 600.
+#
+# The token alone is what belongs in that file, but `claude setup-token > file`
+# is the obvious way to fill it and captures the whole interactive screen —
+# banner, sign-in URL, colour codes and all (68 lines on 2026-12-02; the CLI
+# then rejects the value for containing a line break). So take the token out of
+# whatever the file holds. The rules, identical in pr-comment-poller's
+# oauth_token() (a test holds the two to the same answers):
+#   - colour codes and terminal hyperlinks are removed first, since they can
+#     sit inside the token;
+#   - a token wrapped by a narrow terminal is rejoined from the lines after it;
+#   - of several, the LAST wins (a file appended to holds the old one first),
+#     and anything under 40 characters is a mention, not a token;
+#   - a file that is one bare word is used as it is, whatever its format;
+#   - otherwise there is no token: better to say so and fall back to the
+#     interactive login than to send a squashed screen as a credential.
+read_token() {
+  python3 - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
+text = re.sub(r"\x1b\[[0-9;?<>=]*[A-Za-z]", "", text)
+lines, best = text.splitlines(), ""
+for i, line in enumerate(lines):
+    for m in re.finditer(r"sk-ant-oat[0-9A-Za-z_-]+", line):
+        token, j = m.group(0), i + 1
+        if m.end() == len(line.rstrip()):
+            while (j < len(lines) and re.fullmatch(r"\s*[0-9A-Za-z_-]+\s*", lines[j])
+                   and "sk-ant" not in lines[j]):
+                token += lines[j].strip()
+                j += 1
+        if len(token) >= 40:
+            best = token
+bare = text.strip()
+print(best or (bare if bare and not re.search(r"\s", bare) else ""), end="")
+PY
+}
 if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -s "$TOKEN_FILE" ]; then
-  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
-  export CLAUDE_CODE_OAUTH_TOKEN
+  CLAUDE_CODE_OAUTH_TOKEN="$(read_token "$TOKEN_FILE")"
+  if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+    export CLAUDE_CODE_OAUTH_TOKEN
+  else
+    unset CLAUDE_CODE_OAUTH_TOKEN
+    echo "[WARN] auth: no token found in $TOKEN_FILE — it should hold only the token 'claude setup-token' prints; trying the interactive login"
+  fi
 fi
 
 # Headless `claude -p` runs auto-mode unattended, which blocks even allowlisted
@@ -104,11 +146,11 @@ preflight_auth() {
   if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     unset CLAUDE_CODE_OAUTH_TOKEN
     if auth_ok; then
-      echo "[WARN] auth: the token in $TOKEN_FILE is rejected; running on the interactive login instead — renew it with: claude setup-token"
+      echo "[WARN] auth: the token in $TOKEN_FILE is rejected; running on the interactive login instead — renew it: run 'claude setup-token' and save the token it prints to that file"
       return 0
     fi
   fi
-  echo "[FAIL] auth: headless claude cannot authenticate — no repo was touched. Log in (claude /login), then renew the cron token: claude setup-token > $TOKEN_FILE"
+  echo "[FAIL] auth: headless claude cannot authenticate — no repo was touched. Log in (claude /login), then renew the cron token: run 'claude setup-token' and save the token it prints to $TOKEN_FILE (chmod 600)"
   return 1
 }
 
