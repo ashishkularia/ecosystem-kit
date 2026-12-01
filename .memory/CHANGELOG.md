@@ -1,5 +1,35 @@
 # CHANGELOG — ecosystem-kit
 
+- 2026-12-02 — The agent and skill roster is rebuilt for how Claude Code loads
+  them now. `/dev` is the development process itself (it no longer reads a
+  conductor file); `reviewer` and `qa` are real subagents with `name` and
+  `description` frontmatter; `fix-test-failures` is a real skill at
+  `skills/fix-test-failures/SKILL.md`. Retired: the `conductor`, `architect`,
+  `builder` and `ops` agent files, the six flat skills (`adaptive-ceremony`,
+  `devils-advocate`, `discovery`, `handoff`, `planning`, `self-check`) and
+  `references/team-member-protocol.md`.
+- 2026-12-02 — `/security-audit` and `/migration-review` are rewritten to work
+  in any repo. Both pointed at reference files and an agent the kit never
+  shipped, and assumed Laravel. All thirteen commands now carry a
+  `description`.
+- 2026-12-02 — `update.sh` removes a command, agent or skill the kit has
+  retired, but only while the installed copy is unmodified and nothing the
+  project keeps refers to it (`installer/retire.py`). Skills install and
+  refresh as directories.
+- 2026-12-02 — `update.sh` decides "unmodified" against every version the kit
+  has shipped at a path, not the one commit in `kit-version`. Files that had
+  fallen a version behind were being reported as customized indefinitely.
+- 2026-12-02 — `update.sh` adopts a command and the kit agents it names
+  together or not at all: a project that customized `/dev`, `reviewer` or `qa`
+  keeps all three as they are.
+- 2026-12-02 — `health-check.sh` warns about agent files without
+  `name`/`description` frontmatter and flat `skills/<name>.md` files, neither
+  of which Claude Code loads.
+- 2026-12-02 — `weekly-hygiene` and `pr-comment-poller` take the token out of
+  whatever `~/.secrets/claude-oauth-token` holds, so a file written with
+  `claude setup-token > file` (the whole interactive screen) still works. A
+  file with no recognisable token falls back to the interactive login with a
+  warning.
 - 2026-12-01 — `weekly-hygiene` works in a throwaway worktree cut from
   `origin/<default>`, never in the live checkout, so a checkout that is dirty
   or on a feature branch no longer stops the run (62 of 83 repo-runs were
