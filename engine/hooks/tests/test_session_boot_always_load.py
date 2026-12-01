@@ -56,6 +56,14 @@ class AlwaysLoadTest(unittest.TestCase):
         self.assertEqual([ln for ln in out if "not a heading" in ln], [])
         self.assertIn("      L1: Real", out)
 
+    def test_a_heading_inside_an_html_comment_is_not_a_section(self):
+        body = ("## Real\n" + ("x\n" * 20000) +
+                "<!-- Entry format:\n\n## YYYY-MM-DD — headline\n\n-->\n## After\n")
+        big = self.write(".memory/STATE.md", body)
+        out = self.lines([big])
+        self.assertEqual([ln for ln in out if "YYYY" in ln], [])
+        self.assertIn("      L20007: After", out)
+
     def test_a_long_section_list_is_capped(self):
         body = "".join(f"## Section {i}\n" + ("x\n" * 400) for i in range(60))
         big = self.write(".memory/STATE.md", body)

@@ -66,42 +66,56 @@ def parse_phpunit(output):
     return None
 
 
+# The three parsers below read each count on its own, wherever it sits in the
+# summary. They used to expect one fixed order, so "2 failed | 40 passed"
+# (Vitest), "1 failed, 1 risky, 3 passed" (Pest) and Playwright's "1 failed"
+# printed on the line before "5 passed" were all read as PASS. That was a wrong
+# banner while the hook printed on every run; now that it speaks only on
+# failure it would have been silence exactly when it is needed.
+
+def count(text, word):
+    m = re.search(rf"(\d+)\s+{word}\b", text)
+    return int(m.group(1)) if m else 0
+
+
 def parse_pest(output):
-    # Pest:  "Tests:    2 failed, 1 skipped, 40 passed (128 assertions)"
-    #        "Tests:    40 passed (128 assertions)"
-    m = re.search(
-        r"Tests:\s+(?:(\d+)\s+failed[,\s]*)?(?:(\d+)\s+skipped[,\s]*)?(\d+)\s+passed\s*\((\d+)\s+assertions?\)",
-        output,
-    )
-    if m:
-        failed = int(m.group(1) or 0)
-        skipped = int(m.group(2) or 0)
-        passed = int(m.group(3))
-        return {"framework": "Pest", "total": failed + skipped + passed,
-                "passed": passed, "failed": failed,
-                "assertions": int(m.group(4)),
-                "status": "FAIL" if failed else "PASS"}
-    return None
+    # "Tests:    2 failed, 1 skipped, 40 passed (128 assertions)", in any
+    # order and with any of failed/risky/skipped/incomplete/todo/passed.
+    m = re.search(r"^\s*Tests:\s+(\d+\s+[a-z]+.*)$", output, re.MULTILINE)
+    if not m or not re.search(r"\b(passed|failed)\b", m.group(1)):
+        return None
+    line = m.group(1)
+    counts = line.split("(")[0]
+    failed, passed = count(counts, "failed"), count(counts, "passed")
+    result = {"framework": "Pest", "passed": passed, "failed": failed,
+              "total": sum(int(n) for n in re.findall(r"(\d+)\s+[a-z]+", counts)),
+              "status": "FAIL" if failed else "PASS"}
+    assertions = re.search(r"\((\d+)\s+assertions?\)", line)
+    if assertions:
+        result["assertions"] = int(assertions.group(1))
+    return result
 
 
 def parse_vitest(output):
-    m = re.search(r"Tests\s+(?:(\d+)\s+passed)?(?:\s*\|\s*(\d+)\s+failed)?\s*\((\d+)\)", output)
-    if m:
-        passed = int(m.group(1) or 0)
-        failed = int(m.group(2) or 0)
-        return {"framework": "Vitest", "total": int(m.group(3)), "passed": passed,
-                "failed": failed, "status": "FAIL" if failed else "PASS"}
-    return None
+    # " Tests  2 failed | 40 passed (42)" — no colon, total in parentheses.
+    m = re.search(r"^\s*Tests\s+(\d+\s+[a-z]+[^()\n]*)\((\d+)\)\s*$", output, re.MULTILINE)
+    if not m:
+        return None
+    failed, passed = count(m.group(1), "failed"), count(m.group(1), "passed")
+    return {"framework": "Vitest", "total": int(m.group(2)), "passed": passed,
+            "failed": failed, "status": "FAIL" if failed else "PASS"}
 
 
 def parse_playwright(output):
-    m = re.search(r"(\d+)\s+passed(?:.*?(\d+)\s+failed)?", output)
-    if m:
-        passed = int(m.group(1))
-        failed = int(m.group(2) or 0)
-        return {"framework": "Playwright", "total": passed + failed, "passed": passed,
-                "failed": failed, "status": "FAIL" if failed else "PASS"}
-    return None
+    # Counts on lines of their own: "  1 failed", "  5 passed (12.3s)".
+    failed = re.search(r"^\s*(\d+)\s+failed\b", output, re.MULTILINE)
+    passed = re.search(r"^\s*(\d+)\s+passed\b", output, re.MULTILINE)
+    if not failed and not passed:
+        return None
+    failed = int(failed.group(1)) if failed else 0
+    passed = int(passed.group(1)) if passed else 0
+    return {"framework": "Playwright", "total": passed + failed, "passed": passed,
+            "failed": failed, "status": "FAIL" if failed else "PASS"}
 
 
 def extract_output(payload):
@@ -150,7 +164,8 @@ def main():
     if not command or not is_test_command(command):
         sys.exit(0)
 
-    output = extract_output(payload)
+    # Colour codes sit between the counts and their words in real output.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", extract_output(payload))
     if not output.strip():
         sys.exit(0)
 

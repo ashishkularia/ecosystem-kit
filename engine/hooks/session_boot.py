@@ -279,11 +279,19 @@ def always_load_lines(paths, max_kb):
             lines.append(f"  - {p}")
             continue
         sections = []
-        fenced = False
+        fenced = commented = False
         for number, ln in enumerate(read_lines(full), 1):
-            if ln.lstrip().startswith("```"):
+            # Example headings inside a code fence or an HTML comment (the
+            # roster templates end in one) are not sections.
+            if commented:
+                commented = "-->" not in ln
+            elif ln.lstrip().startswith(("```", "~~~")):
                 fenced = not fenced
-            elif not fenced and ln.startswith("## "):
+            elif fenced:
+                continue
+            elif "<!--" in ln and "-->" not in ln[ln.index("<!--"):]:
+                commented = True
+            elif ln.startswith("## "):
                 sections.append((number, ln[3:].strip()))
         if not sections:
             lines.append(f"  - {p} ({size // 1024} KB, no sections: search it for "
