@@ -133,6 +133,30 @@ class DocsContractLifecycleTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("code_change", self._pending_text())
 
+    def test_the_reminder_is_printed_once_per_pending_obligation(self):
+        """173 reminders in six weeks of one repo, up to ten for the same file:
+        the Stop gate enforces the contract, so the reminder only has to
+        announce the obligation, not restate it on every edit."""
+        _code, first, _err = self._post_edit("src/app.py")
+        self.assertIn("Docs contract", first)
+        _code, same_file, _err = self._post_edit("src/app.py")
+        _code, other_file, _err = self._post_edit("src/other.py")
+        self.assertEqual(same_file, "")
+        self.assertEqual(other_file, "")
+        self.assertIn("code_change", self._pending_text())
+
+    def test_the_reminder_returns_after_the_obligation_is_cleared(self):
+        self._post_edit("src/app.py")
+        self._satisfy_roster()
+        self._stop()
+        _code, again, _err = self._post_edit("src/app.py")
+        self.assertIn("Docs contract", again)
+
+    def test_each_session_gets_its_own_reminder(self):
+        self._post_edit("src/app.py", session_id="one")
+        _code, out, _err = self._post_edit("src/app.py", session_id="two")
+        self.assertIn("Docs contract", out)
+
     def test_non_source_edit_records_no_flag(self):
         code, _out, _err = self._post_edit("docs/notes.txt")
         self.assertEqual(code, 0)

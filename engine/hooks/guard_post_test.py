@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PostToolUse:Bash — parse and summarize test output.
 
-ALWAYS exits 0 (advisory). Prints a structured pass/fail summary after a
-test command completes. Detects PHPUnit, Pest, Vitest and Playwright
+ALWAYS exits 0 (advisory). Prints a structured summary after a test command
+FAILS; a passing run prints nothing. Detects PHPUnit, Pest, Vitest and Playwright
 output. A command counts as a test command when it matches a generic
 marker OR contains one of kit.json `quality_commands.test` entries.
 """
@@ -160,7 +160,10 @@ def main():
         or parse_vitest(output)
         or parse_playwright(output)
     )
-    if result:
+    # Speak only on failure. A PASS banner restates numbers that sit in the
+    # tool output directly above it (439 of 510 firings in one repo's six
+    # weeks were exactly that).
+    if result and result["status"] == "FAIL":
         print(format_summary(result))
 
     sys.exit(0)
