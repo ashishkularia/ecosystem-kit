@@ -24,6 +24,7 @@ FAKE_CLAUDE = r"""#!/usr/bin/env bash
 prompt="${@: -1}"
 mode="$(cat "$FAKE_DIR/mode")"
 echo "$PWD" >> "$FAKE_DIR/claude-cwds"
+printf '%s' "${CLAUDE_CODE_OAUTH_TOKEN:-}" > "$FAKE_DIR/token-seen"
 if [ "$mode" = "authfail" ]; then echo "Failed to authenticate: OAuth token revoked."; exit 1; fi
 if [ "$mode" = "tokendead" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "Failed to authenticate"; exit 1; fi
 case "$prompt" in "Reply with"*) echo OK; exit 0;; esac
@@ -54,6 +55,36 @@ fi
 if [ "$1 $2" = "pr list" ]; then cat "$FAKE_DIR/open-pr" 2>/dev/null; exit 0; fi
 echo "https://example.test/pr/1"
 """
+
+
+TOKEN = "sk-ant-oat01-" + "AbC_123-xyz" * 8          # 101 characters
+OLDER = "sk-ant-oat01-" + "Old_456-uvw" * 8
+SCREEN = ("Welcome to Claude Code v2.1.333\n\n \x1b[1mThis will guide you\x1b[0m\n"
+          " \x1b]8;id=x;https://claude.ai/oauth/authorize?code=abc\x07link\x1b]8;;\x07\n"
+          " Your OAuth token (valid for 1 year):\n\n {token}\n\n"
+          " Store this token securely. You won't be able to see it again.\n"
+          " Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>\n")
+TOKEN_FILES = {
+    "the token alone": (TOKEN + "\n", TOKEN),
+    "a captured screen": (SCREEN.format(token=f"\x1b[32m{TOKEN}\x1b[39m"), TOKEN),
+    "a colour code inside the token": (SCREEN.format(token=TOKEN[:30] + "\x1b[0m" + TOKEN[30:]), TOKEN),
+    "a token wrapped by a narrow terminal": (SCREEN.format(token=TOKEN[:60] + "\n" + TOKEN[60:]), TOKEN),
+    "two screens, old then new": (SCREEN.format(token=OLDER) + SCREEN.format(token=TOKEN), TOKEN),
+    "the prefix mentioned before the token": ("Tokens start with sk-ant-oat01- like this:\n" + TOKEN + "\n", TOKEN),
+    "CRLF line endings": (TOKEN + "\r\n", TOKEN),
+    "another token format, alone": ("  some-other-format-token \n", "some-other-format-token"),
+    "a screen with no token in it": (SCREEN.format(token="(none shown)"), ""),
+}
+
+
+def load_poller():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("pr_comment_poller", str(KIT / "tools" / "pr-comment-poller"))
+    spec = importlib.util.spec_from_loader("pr_comment_poller", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 def git(cwd, *args):
@@ -307,6 +338,24 @@ class WeeklyHygieneTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("[WARN] auth", out)
         self.assertIn("[PR]", out)
+
+    def test_the_token_is_taken_out_of_a_captured_setup_screen(self):
+        """`claude setup-token > file` saves the whole interactive screen. The
+        CLI rejects a value with a line break, so the tool has to find the
+        token inside whatever the file holds — and both tools that read the
+        file have to find the same one."""
+        (self.home / ".secrets").mkdir()
+        self.mode("noop")
+        poller = load_poller()
+        for name, (held, expected) in TOKEN_FILES.items():
+            with self.subTest(name):
+                self.assertEqual(poller.oauth_token(held), expected)
+                (self.home / ".secrets" / "claude-oauth-token").write_text(held)
+                code, out = self.hygiene()
+                self.assertEqual((self.fake / "token-seen").read_text(), expected)
+                if not expected:
+                    self.assertIn("[WARN] auth: no token found", out)
+                    self.assertEqual(code, 0, out)      # falls back to the login
 
     def test_dry_run_touches_nothing(self):
         code, out = self.hygiene("--dry-run")

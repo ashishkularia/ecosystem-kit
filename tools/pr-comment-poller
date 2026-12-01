@@ -110,6 +110,33 @@ def api(tok, path):
         return json.loads(r.read())
 
 
+def oauth_token(text):
+    """The long-lived token out of whatever ~/.secrets/claude-oauth-token holds.
+
+    The token alone belongs in that file, but `claude setup-token > file` is
+    the obvious way to fill it and saves the whole interactive screen, which
+    the CLI rejects for containing a line break. Same rules as weekly-hygiene's
+    read_token (a test holds the two to the same answers): terminal codes are
+    removed first; a token wrapped by a narrow terminal is rejoined; of several
+    the last wins and anything under 40 characters is a mention; a file that is
+    one bare word is used as it is; otherwise there is no token."""
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
+    text = re.sub(r"\x1b\[[0-9;?<>=]*[A-Za-z]", "", text)
+    lines, best = text.splitlines(), ""
+    for i, line in enumerate(lines):
+        for m in re.finditer(r"sk-ant-oat[0-9A-Za-z_-]+", line):
+            token, j = m.group(0), i + 1
+            if m.end() == len(line.rstrip()):
+                while (j < len(lines) and re.fullmatch(r"\s*[0-9A-Za-z_-]+\s*", lines[j])
+                       and "sk-ant" not in lines[j]):
+                    token += lines[j].strip()
+                    j += 1
+            if len(token) >= 40:
+                best = token
+    bare = text.strip()
+    return best or (bare if bare and not re.search(r"\s", bare) else "")
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "run"
 
@@ -196,7 +223,12 @@ def main():
     env = dict(os.environ)
     claude_tok = Path.home() / ".secrets" / "claude-oauth-token"
     if "CLAUDE_CODE_OAUTH_TOKEN" not in env and claude_tok.is_file():
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = claude_tok.read_text().strip()
+        token = oauth_token(claude_tok.read_text(errors="replace"))
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        else:
+            log(f"no token found in {claude_tok} — it should hold only the token "
+                "`claude setup-token` prints; using the interactive login")
 
     for owner, repo, path, num, n in launches:
         import secrets
