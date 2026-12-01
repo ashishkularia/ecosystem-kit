@@ -8,7 +8,8 @@ the code. This hook closes that loop with a two-phase mechanism:
 PostToolUse (Edit|Write):
   If the edited file matches a profile ``source_patterns`` regex, record a
   pending "code_change" flag in .memory/cache/pending/<session_id>.json and
-  print a one-line reminder. Flag names are accepted GENERICALLY, so /decide
+  print a one-line reminder the first time the flag is raised (later edits
+  under the same pending flag are silent). Flag names are accepted GENERICALLY, so /decide
   and /idea style flows can drop "decision"/"discussion" flags the same way.
 
 Stop:
@@ -235,7 +236,13 @@ def handle_post_tool(payload):
         sys.exit(0)
     session_id = session_of(payload)
     if session_id and matches_source(norm):
+        # Announce the obligation once, when it is first owed. The Stop gate is
+        # what enforces it; repeating the reminder on every later edit only
+        # spends context (one repo logged 173 in six weeks, ten for one file).
+        already_owed = "code_change" in load_pending(session_id)["flags"]
         set_flag(session_id, "code_change", norm)
+        if already_owed:
+            sys.exit(0)
         msg = (
             f"Docs contract: source change to `{norm}` recorded. Before you "
             f"stop, add a line to .memory/CHANGELOG.md"
