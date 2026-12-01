@@ -1,5 +1,70 @@
 # DECISIONS — ecosystem-kit
 
+- 2026-12-02 — **A separate agent is kept only where its not knowing is the
+  point.** The kit shipped six role agents; two remain, `reviewer` and `qa`.
+  An architect or builder subagent starts without the conversation and must be
+  told what the session already knows, so plan mode and the session itself do
+  that work better and cheaper. A reviewer's fresh context is what is being
+  bought: the author's tests cover what the author thought of. This reverses
+  part of 2026-12-01 "the kit's commands and agents were left as they are",
+  on the owner's instruction to optimise them for current capabilities and on
+  two facts found since: no agent file had the frontmatter Claude Code needs
+  to register a subagent, and no skill file was in a layout it discovers.
+- 2026-12-02 — **`/dev` is the process, not a pointer to a conductor.** A
+  subagent cannot lead a session, so "the conductor" was always the main
+  session reading a file. Its content now lives in the command, along with
+  the few lines worth keeping from the ceremony, handoff, planning, discovery
+  and self-check skills. Classification is a table and a floor rule the model
+  applies with judgment; the keyword scan and file-count thresholds are gone,
+  as is the points-based risk score. Severity classes in `da-checklist.md`
+  decide what blocks.
+- 2026-12-02 — **Prompt text is kept only for what the model cannot see.**
+  Three tests, applied to every template: could it work this out from the
+  repo, and would it; is it a rule (then it is a hook, not a sentence); does
+  a separate agent see something the session cannot. How to plan, trace a
+  feature or write a commit failed the first; restated branch and merge rules
+  failed the second. What stayed is project process: the gates, the ledgers,
+  who merges.
+- 2026-12-02 — **Commands stay in `.claude/commands/`; only skills moved.**
+  Claude Code treats a command file as a skill and accepts the same
+  frontmatter, so moving thirteen files would buy nothing and would orphan
+  the per-file refresh that already delivers them. `fix-test-failures` moved
+  because a flat `skills/<name>.md` is not discovered at all.
+- 2026-12-02 — **A retired file is removed only when unmodified and
+  unreferenced, following references to a fixed point.** Five of six installed
+  repos customized part of the old process, and a project's own `/dev` still
+  reads the conductor, which names everything else. Removing by "the kit no
+  longer ships it" would have broken them; never removing would have left two
+  generations of the process in every repo. The cost is that those five keep
+  the old files until each repo ports or drops its customization, which is
+  recorded in ISSUES as theirs to decide.
+- 2026-12-02 — **`/dev`, `reviewer` and `qa` are adopted together or not at
+  all.** Review found that per-file refresh would have delivered the new
+  `/dev` to three repos beside their own unregistered reviewer, and a
+  rehearsal found the mirror case in a fourth. Each file is fine alone and the
+  combination is broken, so the unit of adoption is the group: a command and
+  the kit agents it names. A project that customized one member keeps a whole
+  working process, old, in preference to half of each.
+- 2026-12-02 — **"Unmodified" means "equal to some version the kit shipped",
+  not "equal to the baseline commit".** The stamp in `kit-version` advances on
+  every update, so anything skipped once could never match it again. That made
+  customization look far more common than it is, and would have made every
+  file the retire step kept today permanent. The kit's history answers the
+  question exactly, at the price of needing that history in the checkout
+  `update.sh` runs from.
+- 2026-12-02 — **`update.sh` still never touches `.memory/`, even to retire a
+  reference the kit seeded.** percale's `team-member-protocol.md` names the
+  conductor, which keeps the conductor and through it the old roster, so the
+  one untouched repo does not come out fully clean either. Refreshing or
+  removing kit-seeded knowledge files would fix that and would end the
+  guarantee that makes aggressive machinery updates safe. Cleaning those two
+  references is a small PR in each repo.
+- 2026-12-02 — **`/security-audit` and `/migration-review` were rewritten,
+  not removed.** Both were unusable outside mylantite (they read files only
+  that repo has), which argued for removal. But each is used where it works,
+  the generic checks are stack-neutral, and a project's own references now
+  outrank them by instruction, so one generic file serves every repo and
+  mylantite's customized copies are left alone.
 - 2026-12-01 — **Hygiene runs in a worktree off origin, not in the live
   checkout.** A maintenance job that needs the workspace idle does not run on a
   workspace that is in use: 62 of 83 repo-runs were skipped because the

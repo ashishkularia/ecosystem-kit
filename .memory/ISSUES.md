@@ -2,12 +2,38 @@
 
 Format: `- [ ] YYYY-MM-DD — description (context)`
 
+- [ ] 2026-12-02 — Adopting the new `/dev` is a per-repo decision wherever the
+      project edited `/dev`, `reviewer` or `qa`: `update.sh` adopts the three
+      together or not at all, and reports the file that decides it. A rehearsal
+      against copies of the six installed repos (2026-12-02) gave: percale
+      adopts all three; DevContainer and mylantite keep theirs (own `/dev`);
+      grade5 and meritick keep theirs (own `qa.md`); homeassistant keeps its
+      own (own `reviewer.md`). In each of the five, decide whether the edit is
+      still wanted, port what is into the kit's version, and adopt it; the
+      next update then delivers the rest and retires what nothing reads.
+      mylantite's process is the most built-out (14 agents) and the most
+      used, so it should go last, by its owner.
+- [ ] 2026-12-02 — Two kit-seeded knowledge files keep the old roster alive
+      even where nothing else does, because `update.sh` never touches
+      `.memory/`: `.memory/references/team-member-protocol.md` (names the
+      conductor; retired by the kit, delete it) and line 5 of
+      `.memory/references/da-checklist.md` (points at
+      `skills/devils-advocate.md`; replace with the kit's current intro). In
+      percale that is all that stands between it and a clean roster. One small
+      PR per repo.
+- [ ] 2026-12-02 — `health-check.sh` now WARNs in every repo that keeps the old
+      agents and flat skills, since none of them loads. That is intended (it is
+      the to-do list for the row above) but it lowers each repo's score until
+      the repo adopts or deletes them.
 - [ ] 2026-12-01 — OWNER ACTION after merging `feature/usage-driven-optimisation`:
       run `bash tools/bootstrap-machine.sh` so `~/.claude/bin/` gets the new
-      `weekly-hygiene` and `memory-rotate` (cron runs the DEPLOYED copies), and
-      renew the cron token with `claude setup-token > ~/.secrets/claude-oauth-token`
-      (the stored one has been rejected since 2026-11-09; the new script falls
-      back to the interactive login and warns, but that login can expire too).
+      `weekly-hygiene` and `memory-rotate` (cron runs the DEPLOYED copies).
+      *(2026-12-02: PR merged; bootstrap not yet run — `memory-rotate` is absent
+      from `~/.claude/bin/`. The cron token was renewed the same day. The
+      instruction first written here, `claude setup-token > file`, was wrong:
+      it saves the whole interactive screen, which the CLI rejects. The file
+      was reduced to the token by hand, and both tools that read it now find
+      the token inside whatever the file holds.)*
 - [ ] 2026-12-01 — Three live checkouts still carry an untracked hygiene diary
       stranded by the old in-checkout runs: DevContainer `diary/2026-10-26.md`
       (committed in that repo's own PR), grade5 `diary/2026-10-12.md`, meritick
