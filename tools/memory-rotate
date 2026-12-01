@@ -10,26 +10,34 @@ never asked to judge what history is worth keeping.
 
 What moves (only once the file exceeds `min_kb`):
   CHANGELOG.md, DOCS-CHANGELOG.md
-      dated entries older than `changelog_days`
+      entries that START with a date, whose newest date is older than
+      `changelog_days`
   ISSUES.md, IDEAS.md, VERIFY.md
-      checked (`- [x]`) entries whose newest date is older than `closed_days`
+      checked (`- [x]`) entries whose newest date is older than `closed_days`,
+      unless they are a step of open work: under a dated heading that still
+      has an unchecked item, or with an unchecked sub-item of their own
   STATE.md
-      dated `## ` sections beyond the newest `state_sections` (a snapshot,
-      not a log)
+      `## ` sections that START with a date, beyond the newest
+      `state_sections` (a snapshot, not a log)
 DECISIONS, GOTCHAS and CONVENTIONS are never rotated: they are the durable
 knowledge, and an old decision is as binding as a new one.
 
 How it moves: verbatim, into `.memory/archive/<FILE>-<year>.md`, newest first.
-Nothing is deleted or rewritten, and an entry with no parseable date stays put.
-Every run checks that kept + archived lines equal the original before writing.
+Nothing is deleted or rewritten. The tool prefers leaving an entry to moving
+it: an entry with no date stays, one that mentions any recent date stays, and
+a file whose markdown it cannot read safely (an unclosed code fence or HTML
+comment) is left untouched and reported. Every run checks that what it kept
+plus what it archived is exactly the original before it writes.
 
 Config is `memory_rotation` in the repo's `.claude/kit.json`, over DEFAULTS
 below (kept identical to the engine's `_KIT_DEFAULTS` by a unit test).
 `weekly-hygiene` runs this before the model and commits the result itself.
 
-Stdlib only. Exit 0 on success (including "nothing to rotate"), 1 on error.
+Stdlib only. Exit 0 on success (including "nothing to rotate"), 1 when any
+file was skipped for an error (the others are still rotated).
 """
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -45,11 +53,20 @@ DEFAULTS = {
 }
 
 DATE_RE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
-DATED_HEADING_RE = re.compile(r"^(#{2,3}) .*\b20\d\d-\d\d-\d\d\b")
+# The date must OPEN the entry. A date merely mentioned in a title
+# ("## Presence — fixed 2026-08-23") describes live state, not a log entry.
+DATED_HEADING_RE = re.compile(r"^(#{2,3}) \(?\**20\d\d-\d\d-\d\d\b")
+DATED_BULLET_RE = re.compile(r"^- (?:\[[ xX]\] )?\**20\d\d-\d\d-\d\d\b")
 HEADING_RE = re.compile(r"^(#{1,6}) ")
-DATED_BULLET_RE = re.compile(r"^- (?:\[[ xX]\] )?(?:\*\*)?20\d\d-\d\d-\d\d\b")
+LIST_ITEM_RE = re.compile(r"^(?:[-*+] |\d+[.)] )")
 CHECKED_BULLET_RE = re.compile(r"^- \[[xX]\]")
+OPEN_ITEM_RE = re.compile(r"^\s*- \[ \]")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 ARCHIVE_NOTE = "Rotated out of `.memory/{name}` by `memory-rotate`. Verbatim, newest first."
+
+
+class Unreadable(ValueError):
+    """The file's markdown cannot be split safely; it must be left alone."""
 
 
 def parse_date(text):
@@ -63,29 +80,75 @@ def dates_in(text):
     return [d for d in (parse_date(m) for m in DATE_RE.findall(text)) if d]
 
 
+def protected_lines(lines):
+    """For each line: "code" inside a fenced block, "comment" inside a
+    multi-line HTML comment, else None. Lines so marked can neither start nor
+    end an entry — the kit's own roster templates end in an HTML comment that
+    contains example headings and bullets at column 0.
+
+    A fence or comment still open at the end of the file means the structure
+    cannot be trusted (one stray ``` would otherwise swallow everything after
+    it into a single entry), so that raises Unreadable."""
+    flags = []
+    fence = None      # the marker character of the open fence
+    in_comment = False
+    for line in lines:
+        if fence:
+            flags.append("code")
+            stripped = line.strip()
+            if len(stripped) >= 3 and set(stripped) == {fence}:
+                fence = None
+            continue
+        if in_comment:
+            flags.append("comment")
+            if "-->" in line:
+                in_comment = False
+            continue
+        opener = FENCE_RE.match(line)
+        if opener and opener.group(1)[0] * 3 not in opener.group(2):
+            fence = opener.group(1)[0]
+            flags.append("code")
+            continue
+        start = line.find("<!--")
+        if start != -1 and "-->" not in line[start:]:
+            in_comment = True
+            flags.append("comment")
+            continue
+        flags.append(None)
+    if fence:
+        raise Unreadable("a code fence is never closed")
+    if in_comment:
+        raise Unreadable("an HTML comment is never closed")
+    return flags
+
+
 def split_units(lines, starts_unit):
     """Split a file into ordered chunks: (kind, [lines]).
 
     A chunk is "unit" when it begins at a line `starts_unit` recognises, and
     "plain" otherwise. A unit that begins at a heading runs to the next heading
-    of the same or a higher level; a unit that begins at a bullet runs to the
-    next column-0 line that is not blank. Lines inside a code fence never
-    start or end anything."""
+    of the same or a higher level. A unit that begins at a bullet runs to the
+    next column-0 list item or heading, or to column-0 text after a blank line
+    (column-0 text straight after the bullet is its own wrapped line). A
+    multi-line HTML comment at column 0 ends any unit and is itself plain."""
+    flags = protected_lines(lines)
     chunks = []
     kind, current, level = "plain", [], 0
-    fenced = False
-    for line in lines:
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        elif not fenced:
+    previous_blank = True
+    previous_flag = None
+    for line, flag in zip(lines, flags):
+        at_col0 = bool(line.strip()) and not line[0].isspace()
+        if flag == "comment" and previous_flag != "comment" and at_col0 and kind == "unit":
+            chunks.append((kind, current))
+            kind, current, level = "plain", [], 0
+        elif flag is None:
             heading = HEADING_RE.match(line)
-            at_col0 = bool(line.strip()) and not line[0].isspace()
             if kind != "unit":
                 ends = False
             elif level:
                 ends = bool(heading) and len(heading.group(1)) <= level
             else:
-                ends = at_col0
+                ends = at_col0 and bool(heading or LIST_ITEM_RE.match(line) or previous_blank)
             # Inside a unit that is still open, nothing nested starts another.
             begins = at_col0 and starts_unit(line) and (kind != "unit" or ends)
             if begins or ends:
@@ -95,44 +158,74 @@ def split_units(lines, starts_unit):
                 kind = "unit" if begins else "plain"
                 level = len(heading.group(1)) if (begins and heading) else 0
         current.append(line)
+        previous_blank = not line.strip()
+        previous_flag = flag
     if current:
         chunks.append((kind, current))
     return chunks
+
+
+def newest_date(chunk, today):
+    """The newest date an entry mentions, ignoring dates in the future. An
+    entry opened long ago may have been updated or closed yesterday."""
+    found = [d for d in dates_in("".join(chunk)) if d <= today]
+    return max(found) if found else None
 
 
 def is_dated_entry(line):
     return bool(DATED_HEADING_RE.match(line) or DATED_BULLET_RE.match(line))
 
 
-def plan_ledger(lines, cutoff):
-    """CHANGELOG-style: a dated entry older than `cutoff` is archived."""
+def plan_ledger(lines, cutoff, today):
+    """CHANGELOG-style: an entry that opens with a date is archived once every
+    date it mentions is older than `cutoff`."""
     kept, moved = [], []
     for kind, chunk in split_units(lines, is_dated_entry):
-        first = dates_in(chunk[0])
-        if kind == "unit" and first and first[0] < cutoff:
-            moved.append((first[0], chunk))
+        newest = newest_date(chunk, today)
+        if kind == "unit" and newest and newest < cutoff:
+            opened = dates_in(chunk[0])
+            moved.append((opened[0] if opened else newest, chunk))
         else:
             kept.extend(chunk)
     return kept, moved
 
 
 def plan_closed(lines, cutoff, today):
-    """ISSUES/IDEAS/VERIFY: a checked entry is archived once its NEWEST date is
-    older than `cutoff`. Newest, because an entry opened long ago may have been
-    closed yesterday; dates in the future are ignored rather than trusted."""
+    """ISSUES/IDEAS/VERIFY: a checked entry is archived once its newest date is
+    older than `cutoff` — unless it sits under a `##`/`###` heading that still
+    has an unchecked item, where it is a finished step of open work."""
+    chunks = split_units(lines, lambda ln: bool(CHECKED_BULLET_RE.match(ln)))
+    # Which dated-heading section each chunk starts in, and which of those
+    # sections still hold an unchecked item. Only a section whose heading opens
+    # with a date is one entry with steps; under an undated heading
+    # ("## Network") or none at all the bullets are a list of separate
+    # entries, and each stands alone (section None).
+    section_of, open_sections = [], set()
+    section, sections_seen = None, 0
+    for _kind, chunk in chunks:
+        for position, line in enumerate(chunk):
+            if HEADING_RE.match(line):
+                sections_seen += 1
+                section = sections_seen if DATED_HEADING_RE.match(line) else None
+            if position == 0:
+                section_of.append(section)
+            if section is not None and OPEN_ITEM_RE.match(line):
+                open_sections.add(section)
     kept, moved = [], []
-    for kind, chunk in split_units(lines, lambda ln: bool(CHECKED_BULLET_RE.match(ln))):
-        found = [d for d in dates_in("".join(chunk)) if d <= today]
-        if kind == "unit" and found and max(found) < cutoff:
-            moved.append((max(found), chunk))
+    for index, (kind, chunk) in enumerate(chunks):
+        newest = newest_date(chunk, today)
+        has_open_step = any(OPEN_ITEM_RE.match(line) for line in chunk)
+        if (kind == "unit" and newest and newest < cutoff and not has_open_step
+                and section_of[index] not in open_sections):
+            moved.append((newest, chunk))
         else:
             kept.extend(chunk)
     return kept, moved
 
 
 def plan_state(lines, keep_sections):
-    """STATE: keep the `keep_sections` newest dated `## ` sections."""
-    chunks = split_units(lines, lambda ln: bool(DATED_HEADING_RE.match(ln)) and ln.startswith("## "))
+    """STATE: keep the `keep_sections` newest sections that open with a date."""
+    chunks = split_units(lines, lambda ln: ln.startswith("## ") and bool(DATED_HEADING_RE.match(ln)))
     dated = sorted(
         (dates_in(chunk[0])[0], index)
         for index, (kind, chunk) in enumerate(chunks)
@@ -148,17 +241,27 @@ def plan_state(lines, keep_sections):
     return kept, moved
 
 
+def read_lines(path):
+    # newline="" keeps each line's own ending, so a CRLF file stays CRLF.
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read().splitlines(keepends=True)
+
+
 def write_atomic(path, text):
     tmp = f"{path}.tmp-rotate"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     os.replace(tmp, path)
 
 
 def archive_units(memory_dir, name, moved):
-    """Add `moved` [(date, lines)] to the per-year archive files, newest first."""
+    """Add `moved` [(date, lines)] to the per-year archive files, newest first.
+
+    An entry whose exact text is already in the archive is not added again: the
+    archive is written before the ledger, so a run interrupted between the two
+    leaves the entry in both, and the next run must not double it."""
     by_year = {}
-    for date, chunk in moved:
+    for date, chunk in sorted(moved, key=lambda item: item[0], reverse=True):
         by_year.setdefault(date.year, []).append(chunk)
     written = []
     for year, chunks in sorted(by_year.items()):
@@ -167,10 +270,14 @@ def archive_units(memory_dir, name, moved):
         header = f"# {stem} archive — {year}\n\n{ARCHIVE_NOTE.format(name=name)}\n\n"
         older = ""
         if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8", newline="") as f:
                 existing = f.read()
             older = existing[len(header):] if existing.startswith(header) else existing
-        body = "".join("".join(chunk).rstrip("\n") + "\n\n" for chunk in chunks)
+        body = ""
+        for chunk in chunks:
+            text = "".join(chunk).rstrip("\r\n") + "\n\n"
+            if text not in older:
+                body += text
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write_atomic(path, header + body + older)
         written.append(os.path.relpath(path, memory_dir))
@@ -178,65 +285,86 @@ def archive_units(memory_dir, name, moved):
 
 
 def load_config(repo):
+    """`memory_rotation` over DEFAULTS. A value of the wrong type falls back to
+    its default rather than failing the run or, worse, being read as true."""
     config = dict(DEFAULTS)
     try:
         with open(os.path.join(repo, ".claude", "kit.json"), encoding="utf-8") as f:
-            override = json.load(f).get("memory_rotation")
-        if isinstance(override, dict):
-            config.update({k: v for k, v in override.items() if k in DEFAULTS})
+            kit = json.load(f)
+        override = kit.get("memory_rotation") if isinstance(kit, dict) else None
     except (OSError, ValueError):
-        pass
+        override = None
+    if isinstance(override, dict):
+        for key, default in DEFAULTS.items():
+            value = override.get(key)
+            if isinstance(default, bool):
+                if isinstance(value, bool):
+                    config[key] = value
+            elif isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                config[key] = value
     return config
 
 
+def same_lines(original, kept, moved):
+    """Exactly the original lines, each as many times as before."""
+    after = collections.Counter(kept)
+    for _date, chunk in moved:
+        after.update(chunk)
+    return after == collections.Counter(original)
+
+
 def rotate(repo, today, dry_run=False, out=print):
-    """Rotate every eligible roster file in `repo`. Returns the number of
-    entries moved (or that would move, under dry_run)."""
+    """Rotate every eligible roster file in `repo`.
+
+    Returns (moved, skipped): entries moved (or that would move, under
+    dry_run), and the files left untouched because of an error. One file's
+    error never stops the others."""
     config = load_config(repo)
     memory_dir = os.path.join(repo, ".memory")
     if not config["enabled"]:
         out("[rotate] disabled in kit.json (memory_rotation.enabled)")
-        return 0
-    ledger_cutoff = today - datetime.timedelta(days=int(config["changelog_days"]))
-    closed_cutoff = today - datetime.timedelta(days=int(config["closed_days"]))
+        return 0, []
+    ledger_cutoff = today - datetime.timedelta(days=config["changelog_days"])
+    closed_cutoff = today - datetime.timedelta(days=config["closed_days"])
     planners = {
-        "CHANGELOG.md": lambda lines: plan_ledger(lines, ledger_cutoff),
-        "DOCS-CHANGELOG.md": lambda lines: plan_ledger(lines, ledger_cutoff),
+        "CHANGELOG.md": lambda lines: plan_ledger(lines, ledger_cutoff, today),
+        "DOCS-CHANGELOG.md": lambda lines: plan_ledger(lines, ledger_cutoff, today),
         "ISSUES.md": lambda lines: plan_closed(lines, closed_cutoff, today),
         "IDEAS.md": lambda lines: plan_closed(lines, closed_cutoff, today),
         "VERIFY.md": lambda lines: plan_closed(lines, closed_cutoff, today),
-        "STATE.md": lambda lines: plan_state(lines, int(config["state_sections"])),
+        "STATE.md": lambda lines: plan_state(lines, config["state_sections"]),
     }
-    total = 0
+    total, skipped = 0, []
     for name, planner in planners.items():
         path = os.path.join(memory_dir, name)
         try:
             size = os.path.getsize(path)
         except OSError:
             continue
-        if size <= int(config["min_kb"]) * 1024:
+        if size <= config["min_kb"] * 1024:
             continue
-        with open(path, encoding="utf-8") as f:
-            lines = f.readlines()
-        kept, moved = planner(lines)
-        if not moved:
-            continue
-        moved_lines = sum(len(chunk) for _date, chunk in moved)
-        if len(kept) + moved_lines != len(lines):
-            raise RuntimeError(f"{name}: kept + archived != original; nothing written")
-        moved_bytes = sum(len(ln.encode("utf-8")) for _date, chunk in moved for ln in chunk)
-        total += len(moved)
-        verb = "would move" if dry_run else "moved"
-        out(f"[rotate] {name}: {verb} {len(moved)} entr{'y' if len(moved) == 1 else 'ies'} "
-            f"({moved_bytes // 1024} KB of {size // 1024} KB)")
-        if dry_run:
-            continue
-        for rel in archive_units(memory_dir, name, moved):
-            out(f"[rotate]   -> .memory/{rel}")
-        write_atomic(path, "".join(kept))
-    if not total:
+        try:
+            lines = read_lines(path)
+            kept, moved = planner(lines)
+            if not moved:
+                continue
+            if not same_lines(lines, kept, moved):
+                raise Unreadable("kept + archived is not the original")
+            moved_bytes = sum(len(ln.encode("utf-8")) for _date, chunk in moved for ln in chunk)
+            verb = "would move" if dry_run else "moved"
+            out(f"[rotate] {name}: {verb} {len(moved)} entr{'y' if len(moved) == 1 else 'ies'} "
+                f"({moved_bytes // 1024} KB of {size // 1024} KB)")
+            if not dry_run:
+                for rel in archive_units(memory_dir, name, moved):
+                    out(f"[rotate]   -> .memory/{rel}")
+                write_atomic(path, "".join(kept))
+            total += len(moved)
+        except (Unreadable, UnicodeDecodeError, OSError) as e:
+            skipped.append(name)
+            out(f"[rotate] {name}: left untouched — {e}")
+    if not total and not skipped:
         out("[rotate] nothing to rotate")
-    return total
+    return total, skipped
 
 
 def main(argv=None):
@@ -253,11 +381,11 @@ def main(argv=None):
         print(f"memory-rotate: no .memory/ in {args.repo}", file=sys.stderr)
         return 1
     try:
-        rotate(args.repo, today, dry_run=args.dry_run)
+        _moved, skipped = rotate(args.repo, today, dry_run=args.dry_run)
     except Exception as e:  # noqa: BLE001 — report and leave the repo untouched
         print(f"memory-rotate: {e}", file=sys.stderr)
         return 1
-    return 0
+    return 1 if skipped else 0
 
 
 if __name__ == "__main__":
