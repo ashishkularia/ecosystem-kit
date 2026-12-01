@@ -41,8 +41,8 @@ purchased by a real, present need — not a speculative future one (YAGNI).
 - Abstraction layers that only forward calls to the next layer down
 
 **Enforced by**: `guard_principles` hook (`dry_kiss` advisory); Devil's Advocate
-architecture dimension (`da-checklist.md` — over-engineering check); architect's design
-checklist ("simplest design that satisfies the requirement").
+architecture dimension (`da-checklist.md` — over-engineering check), which the
+`reviewer` subagent applies to every change from standard ceremony up.
 
 ## 3. TDD — Test-Driven Development
 
@@ -57,8 +57,8 @@ without it.
 
 **Enforced by**: `tdd_gate` hook — advisory reminder when source (per `kit.json`
 `source_patterns`) is edited without test edits; **exit-2 blocking** when
-`principles.tdd` is `enforce`. Backed by the test gate in `kit.json` `gates` and the
-builder's cycle log in every completion report.
+`principles.tdd` is `enforce`. Backed by the test gate in `kit.json` `gates` and by
+the `qa` subagent, which maps every acceptance criterion to the test that proves it.
 
 ## 4. WYSIWYG — Honest UI and Honest Code
 
@@ -133,8 +133,8 @@ do one thing; nesting stays shallow; formatting is the machine's job, not a deba
 - Names like `data2`, `handleStuff`, `tmp` in committed code
 - Style drift that the formatter would have fixed if anyone had run it
 
-**Enforced by**: `kit.json` `quality_commands.format` / `.lint` / `.typecheck` — run by
-builder every cycle, verified by reviewer, gated before commit by ops;
+**Enforced by**: `kit.json` `quality_commands.format` / `.lint` / `.typecheck` — run
+while building, run again by the `reviewer` subagent, and required by the gates;
 `guard_commit_message` keeps history readable too (Conventional Commits, advisory).
 
 ## 9. Accessibility — WCAG 2.1 AA

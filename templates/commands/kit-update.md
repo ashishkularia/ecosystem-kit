@@ -13,7 +13,10 @@ Update this repo's installed ecosystem from the kit.
    (text between `<!-- kit:begin NAME -->` / `<!-- kit:end NAME -->` lines —
    everything else in that file is preserved byte for byte); it never touches
    `.memory/` or `.claude/kit.json`, and it only refreshes a `commands/` or
-   `agents/` file that is still identical to the kit template.
+   `agents/` file that is still identical to the kit template. A file the
+   kit has retired is removed only while it is unmodified and nothing this
+   repo keeps still refers to it; otherwise it is reported as KEPT with the
+   reason, and removing it is a decision for this repo.
 3. Review the result: read update.sh's change report, `git diff` the
    `.claude/` tree, and read any changed hook before trusting it.
 4. Sanity-check the wiring: every non-underscore hook in `.claude/hooks/`

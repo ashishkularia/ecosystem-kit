@@ -1,9 +1,9 @@
 # Devil's Advocate Checklist
 
 The consolidated DA checklist — four dimensions: architecture, security, performance,
-reliability. Used by every agent producing a DA summary; the primary driver is the
-reviewer (process and scoring in `.claude/skills/devils-advocate.md`; which dimensions
-apply at each ceremony level is defined there, gates per `.claude/kit.json`).
+reliability. The `reviewer` and `qa` subagents work from it, as do `/security-audit`
+and anyone rereading their own change. Use the dimensions the change touches; the
+severity table at the end decides what blocks. Gates are per `.claude/kit.json`.
 
 **How to use**: for each check, ask the question and judge PASS/FAIL. Every FAIL at
 Critical or High severity must block the merge. Add project-specific examples to this file
