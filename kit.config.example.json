@@ -123,6 +123,14 @@
     ".memory/CONVENTIONS.md",
     ".memory/GOTCHAS.md"
   ],
+  "always_load_max_kb": 24,
+  "memory_rotation": {
+    "enabled": true,
+    "min_kb": 24,
+    "changelog_days": 90,
+    "closed_days": 30,
+    "state_sections": 2
+  },
   "principles": {
     "tdd": "advise",
     "fail_fast": "advise",
