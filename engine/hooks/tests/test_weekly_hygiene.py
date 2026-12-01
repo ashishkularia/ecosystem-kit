@@ -30,10 +30,11 @@ case "$prompt" in "Reply with"*) echo OK; exit 0;; esac
 printf '%s\n' "$@" > "$FAKE_DIR/claude-args"
 [ "$mode" = "noop" ] && exit 0
 [ "$mode" = "crash" ] && exit 3
-mkdir -p .memory/diary
+mkdir -p .memory/diary .memory/cache
 echo "hygiene ran" >> .memory/diary/run.md
+echo '{"hook": "x"}' >> .memory/cache/hook-stats.jsonl   # what the hook engine does
 if [ "$mode" != "leave" ]; then
-  git add .memory && git commit -q -m "chore(memory): weekly hygiene"
+  git add .memory/diary && git commit -q -m "chore(memory): weekly hygiene"
 fi
 exit 0
 """
@@ -46,6 +47,10 @@ exec git -C "$2" push -q -u origin "$5"
 
 FAKE_GH = r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/gh-calls"
+if [ -f "$FAKE_DIR/gh-list-broken" ]; then
+  [ "$1 $2" = "pr list" ] && exit 1
+  echo "a pull request for branch \"x\" into branch \"main\" already exists"; exit 1
+fi
 if [ "$1 $2" = "pr list" ]; then cat "$FAKE_DIR/open-pr" 2>/dev/null; exit 0; fi
 echo "https://example.test/pr/1"
 """
@@ -197,7 +202,72 @@ class WeeklyHygieneTest(unittest.TestCase):
         code, out = self.hygiene()
         self.assertEqual(code, 1)
         self.assertIn("push FAILED", out)
-        self.assertIn("chore/hygiene", self._git("branch", "--list"))
+        local = self._git("branch", "--list", "chore/hygiene-*", "--format=%(refname:short)")
+        self.assertIn(".memory/diary/run.md", self._git("ls-tree", "-r", "--name-only", local))
+
+    def test_a_rerun_after_a_failed_push_pushes_the_kept_commit(self):
+        (self.fake / "pushfail").write_text("")
+        self.hygiene()
+        (self.fake / "pushfail").unlink()
+        self.mode("noop")                 # the second run itself adds nothing
+        code, out = self.hygiene()
+        self.assertEqual(code, 0, out)
+        self.assertIn("[PR]", out)
+        self.assertIn(".memory/diary/run.md",
+                      git(self.origin, "ls-tree", "-r", "--name-only", self.hygiene_branch()))
+
+    def test_the_local_branch_is_removed_once_origin_has_it(self):
+        self.hygiene()
+        self.assertEqual(self._git("branch", "--list", "chore/hygiene-*"), "")
+
+    def test_the_hook_engines_cache_is_never_committed(self):
+        (self.repo / ".gitignore").write_text("")     # a repo that does not ignore cache/
+        for mode in ("leave", "commit"):
+            with self.subTest(mode):
+                self.mode(mode)
+                code, out = self.hygiene()
+                self.assertEqual(code, 0, out)
+                files = git(self.origin, "ls-tree", "-r", "--name-only", self.hygiene_branch())
+                self.assertIn(".memory/diary/run.md", files)
+                self.assertNotIn(".memory/cache", files)
+                self._run(["git", "-C", str(self.origin), "branch", "-D", self.hygiene_branch()])
+                self._git("fetch", "-q", "--prune", "origin")
+
+    def test_a_relative_repo_path_still_names_the_live_checkout(self):
+        result = subprocess.run(["bash", str(TOOL), "."], cwd=self.repo,
+                                capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = (self.fake / "claude-args").read_text().splitlines()
+        self.assertEqual(args[args.index("--add-dir") + 1], str(self.repo.resolve()))
+        self.assertIn(f"live checkout is at {self.repo.resolve()} ",
+                      (self.fake / "claude-args").read_text())
+        self.assertTrue((self.fake / "claude-cwds").read_text().split()[-1].endswith("hygiene-proj"))
+
+    def test_a_pr_that_exists_is_not_reported_as_an_orphan(self):
+        (self.fake / "gh-list-broken").write_text("")
+        code, out = self.hygiene()
+        self.assertEqual(code, 0, out)
+        self.assertIn("[PR]", out)
+        self.assertNotIn("orphan", out)
+
+    def test_a_merged_branch_left_on_origin_is_not_built_on(self):
+        self._git("checkout", "-q", "-b", "chore/hygiene-2026-01-05")
+        (self.repo / ".memory" / "stale.md").write_text("content main no longer has in this form\n")
+        self._git("add", ".memory")
+        self._git("commit", "-q", "-m", "chore(memory): weekly hygiene 2026-01-05")
+        self._git("push", "-q", "-u", "origin", "chore/hygiene-2026-01-05")
+        self._git("checkout", "-q", "main")
+        # no open PR for it: it was merged (squashed) and the branch never deleted
+        code, out = self.hygiene()
+        self.assertEqual(code, 0, out)
+        fresh = [b for b in self.origin_branches()
+                 if b.startswith("chore/hygiene-") and b != "chore/hygiene-2026-01-05"]
+        self.assertEqual(len(fresh), 1, self.origin_branches())
+        files = git(self.origin, "ls-tree", "-r", "--name-only", fresh[0])
+        self.assertNotIn(".memory/stale.md", files)
+        self.assertEqual(git(self.origin, "merge-base", fresh[0], "main"),
+                         git(self.origin, "rev-parse", "main"))
+        self.assertIn("pr create", (self.fake / "gh-calls").read_text())
 
     # -- an unmerged earlier PR ---------------------------------------------------
 
@@ -244,6 +314,8 @@ class WeeklyHygieneTest(unittest.TestCase):
         self.assertIn("[dry]", out)
         self.assertEqual(self.origin_branches(), ["main"])
         self.assertFalse((self.fake / "claude-cwds").exists())
+        self.assertFalse((self.repo / ".memory" / "cache").exists())
+        self.assertEqual(self._git("status", "--porcelain"), "")
 
 
 if __name__ == "__main__":
