@@ -14,7 +14,8 @@ Emits hookSpecificOutput.additionalContext containing:
   - where this project's Obsidian vault folder is, and the Inbox notes waiting
     in it, when this machine has a vault (~/.claude/vault-dir)
   - the kit.json always_load list, with the instruction to Read each before
-    substantive work
+    substantive work; a file over always_load_max_kb (default 24) is listed
+    with its sections and line numbers, to be read by section
 
 Fail-open: any error prints a short note and exits 0. Never blocks a session.
 """
@@ -248,11 +249,53 @@ def build_context():
     if always:
         parts.append("## Always load before substantive work")
         parts.append("Read each of these now (they are the durable knowledge for this repo):")
-        for p in always:
-            parts.append(f"  - {p}")
+        try:
+            parts.extend(always_load_lines(always, kit.get("always_load_max_kb", 24)))
+        except Exception:
+            parts.extend(f"  - {p}" for p in always)
         parts.append("")
 
     return "\n".join(parts).rstrip() + "\n"
+
+
+MAX_SECTIONS_LISTED = 30
+
+
+def always_load_lines(paths, max_kb):
+    """One list entry per always-load path; a file over `max_kb` is listed with
+    its `## ` sections and line numbers instead of a bare "read it".
+
+    The instruction to read a file whole is only fair while the file is small.
+    Past the threshold the session is pointed at sections, so it reads the ones
+    its task touches (Read with offset/limit). `max_kb` of 0 turns this off."""
+    lines = []
+    for p in paths:
+        full = p if os.path.isabs(p) else os.path.join(PROJECT_ROOT, p)
+        try:
+            size = os.path.getsize(full)
+        except OSError:
+            size = 0
+        if not max_kb or size <= max_kb * 1024:
+            lines.append(f"  - {p}")
+            continue
+        sections = []
+        fenced = False
+        for number, ln in enumerate(read_lines(full), 1):
+            if ln.lstrip().startswith("```"):
+                fenced = not fenced
+            elif not fenced and ln.startswith("## "):
+                sections.append((number, ln[3:].strip()))
+        if not sections:
+            lines.append(f"  - {p} ({size // 1024} KB, no sections: search it for "
+                         "your task's terms rather than reading it whole)")
+            continue
+        lines.append(f"  - {p} ({size // 1024} KB: read the sections your task "
+                     "touches, by line offset, not the whole file)")
+        for number, title in sections[:MAX_SECTIONS_LISTED]:
+            lines.append(f"      L{number}: {title[:90]}")
+        if len(sections) > MAX_SECTIONS_LISTED:
+            lines.append(f"      ... and {len(sections) - MAX_SECTIONS_LISTED} more sections")
+    return lines
 
 
 def main():

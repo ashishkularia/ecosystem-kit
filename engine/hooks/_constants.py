@@ -57,6 +57,18 @@ _KIT_DEFAULTS = {
     "source_patterns": [],
     "domain_map": [],
     "always_load": [],
+    # Above this size session_boot lists an always_load file by section
+    # instead of asking for it to be read whole. 0 = no threshold.
+    "always_load_max_kb": 24,
+    # Read by tools/memory-rotate (run by weekly-hygiene), not by any hook.
+    # The tool carries the same defaults; a unit test keeps the two in step.
+    "memory_rotation": {
+        "enabled": True,
+        "min_kb": 24,
+        "changelog_days": 90,
+        "closed_days": 30,
+        "state_sections": 2,
+    },
     "principles": {
         "tdd": "advise",
         "fail_fast": "advise",
