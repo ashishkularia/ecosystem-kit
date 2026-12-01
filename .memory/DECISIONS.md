@@ -1,5 +1,46 @@
 # DECISIONS — ecosystem-kit
 
+- 2026-12-01 — **Hygiene runs in a worktree off origin, not in the live
+  checkout.** A maintenance job that needs the workspace idle does not run on a
+  workspace that is in use: 62 of 83 repo-runs were skipped because the
+  checkout was dirty or on a feature branch. Relaxing the two skip rules was
+  the alternative and was rejected, because they were right: cutting a branch
+  from a dirty feature checkout does sweep the owner's work into the commit.
+  The worktree removes the reason for the rules instead of weakening them. The
+  cost is that a worktree lacks untracked and running state, so the live
+  checkout is passed to the model read-only.
+- 2026-12-01 — **An unmerged hygiene PR gets the next week's commit; no second
+  PR and no skip.** A second PR rewrites the same ledgers and conflicts with
+  the first. Skipping would stall a repo for as long as a PR sits unmerged,
+  which in grade5 is months, and silent stalls are what this change removes.
+- 2026-12-01 — **Ledger rotation is a script, not a model task.** Which
+  history to keep is a rule (age, closed state, size), so it is applied by
+  `memory-rotate` and committed by `weekly-hygiene` before the model starts.
+  Asking the model would cost tokens to make a judgment nobody wants made
+  differently each week. Entries move verbatim to a tracked archive, so the
+  rule can be wrong without losing anything. DECISIONS, GOTCHAS and
+  CONVENTIONS are excluded: an old decision binds as much as a new one.
+- 2026-12-01 — **Large always-load files are indexed by section, not
+  truncated or dropped from the list.** Truncating hides the later rules;
+  removing the file from `always_load` loses the guarantee. A section index
+  keeps every heading in front of the session and makes the read proportional
+  to the task. It is a bound on the cost, not a substitute for pruning.
+- 2026-12-01 — **An advisory hook speaks only when the reader must act.**
+  `guard_post_test` no longer prints on PASS and `docs_contract` reminds once
+  per pending obligation. Both repeated what the tool output showed or what a
+  gate enforces anyway. No config key was added for either: nothing consumed
+  the old output, and a switch nobody would turn back on is schema to carry.
+- 2026-12-01 — **Hook statistics are always on and have no config key.** One
+  appended line per call costs less than deciding per repo whether to collect
+  it, and the first usage review had nothing to read because collection was
+  nobody's default. They live in the gitignored cache and never gate a hook.
+- 2026-12-01 — **The kit's commands and agents were left as they are.** The
+  review found most commands rarely used and no kit agent ever spawned, but the
+  agents are role prompts that `/dev` reads (not subagent definitions), and all
+  thirteen commands together are about 1 KB of a 36 KB skill listing that
+  plugins dominate. Claude was also logged out on this machine for most of
+  November, so the six-week transcript window under-counts use. Cutting on
+  that evidence would save almost nothing and might remove something in use.
 - 2026-10-23 — **`unwedge-hooks.py` is retired, not added to `tools/`.** It was a
   July emergency patch that rewrote relative hook commands to
   `$CLAUDE_PROJECT_DIR`. The settings template has shipped that wiring since
