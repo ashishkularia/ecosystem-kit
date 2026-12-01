@@ -24,11 +24,14 @@
 # Now the script fetches, cuts `chore/hygiene-<date>` from origin's default
 # branch into $HYGIENE_WORKTREES/hygiene-<repo>, and the model commits there.
 # Whatever state the live checkout is in is irrelevant, and nothing the run
-# leaves behind can land in it. The live checkout's path is handed to the
-# model read-only, for the reality checks that need untracked or running
-# state. The model still cannot push: its --allowedTools grant has no network
-# and no safe-push. The script pushes via safe-push and opens the PR. Owner
-# still merges. Nothing ever writes to main.
+# leaves behind can land in it. The live checkout's path is given to the
+# model (--add-dir) for the reality checks that need untracked or running
+# state. That access is read-only BY INSTRUCTION, not by enforcement: the
+# prompt says never to write there, and the model's Edit/Write grant would
+# technically reach it — the same exposure as before, when the run happened
+# inside that checkout. The model has no safe-push and raw `git push` is denied
+# machine-wide; the script pushes via safe-push and opens the PR. Owner still
+# merges. Nothing ever writes to main.
 #
 # Repo list comes from the shared machine registry (~/.claude/repo-registry,
 # one checkout path per line — manage with `pr-comment-poller register`).
@@ -134,6 +137,13 @@ fi
 
 FAILED=0
 for repo in "${REPOS[@]}"; do
+  # Absolute, always: the model runs from the worktree, where a relative path
+  # (`weekly-hygiene .`) would name the worktree instead of the live checkout.
+  if ! abs=$(cd "$repo" 2>/dev/null && pwd -P); then
+    echo "[skip] $repo: not a directory"
+    continue
+  fi
+  repo="$abs"
   name=$(basename "$repo")
   if [ ! -d "$repo/.memory" ] || ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
     echo "[skip] $name: no .memory or not a git repo"
@@ -149,42 +159,68 @@ for repo in "${REPOS[@]}"; do
     continue
   fi
 
-  # An earlier hygiene PR the owner has not merged yet: add this week's commit
-  # to it rather than open a second PR. Two PRs rewriting the same ledgers
-  # conflict with each other, and skipping instead would stall the repo for as
-  # long as the first one sits there.
-  branch=$(git -C "$repo" for-each-ref --format='%(refname:lstrip=3)' \
-             'refs/remotes/origin/chore/hygiene-*' | sort | tail -1)
-  if [ -n "$branch" ]; then
-    start="origin/$branch"; reused=1
-  else
-    branch="chore/hygiene-${TODAY}"; start="origin/$base"; reused=0
+  # Where this run's commits go. `how` is one of:
+  #   new   a fresh chore/hygiene-<today> cut from origin's default branch
+  #   open  an earlier hygiene PR the owner has not merged yet: this week's
+  #         commit is added to it. A second PR would rewrite the same ledgers
+  #         and conflict with the first, and skipping would stall the repo for
+  #         as long as the first one sits there.
+  #   kept  today's branch from an earlier run today whose push failed: its
+  #         commit is still local, so carry on from it and try the push again
+  #         rather than cut a fresh branch over it.
+  # `pushed` is what origin already has of the branch; commits beyond it are
+  # this run's to push.
+  branch="chore/hygiene-${TODAY}"; start="origin/$base"; pushed="origin/$base"; how=new
+  # An origin branch alone proves nothing: a squash-merged PR whose branch was
+  # not deleted leaves one behind, and building on it would replay merged
+  # commits on a stale base. Only an OPEN pull request makes it reusable.
+  candidate=$(git -C "$repo" for-each-ref --format='%(refname:lstrip=3)' \
+                'refs/remotes/origin/chore/hygiene-*' | sort | tail -1)
+  if [ -n "$candidate" ]; then
+    open_pr=$( cd "$repo" && "$GH" pr list --head "$candidate" --state open --json url -q '.[0].url' 2>/dev/null )
+    if [ -n "$open_pr" ]; then
+      branch="$candidate"; start="origin/$candidate"; pushed="origin/$candidate"; how=open
+    fi
+  fi
+  if [ "$how" = new ] \
+     && git -C "$repo" rev-parse --verify -q "refs/heads/$branch" >/dev/null \
+     && ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$branch" >/dev/null \
+     && [ "$(git -C "$repo" rev-list --count "origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)" -gt 0 ]; then
+    how=kept
   fi
 
-  mkdir -p "$repo/.memory/cache"
   log="$repo/.memory/cache/hygiene-${TODAY}.log"
   wt="$WORKTREES/hygiene-$name"
   if [ "$DRY" -eq 1 ]; then
-    echo "[dry]  $name: would run claude -p on $branch (from $start) in $wt (log: $log)"
+    echo "[dry]  $name: would run claude -p on $branch ($how, from $start) in $wt (log: $log)"
     continue
   fi
+  mkdir -p "$repo/.memory/cache"
 
   # A worktree left by a crashed run is disposable by construction.
   git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
   git -C "$repo" worktree prune
   mkdir -p "$WORKTREES"
-  if ! git -C "$repo" worktree add -q -B "$branch" "$wt" "$start" >>"$log" 2>&1; then
+  if [ "$how" = kept ]; then
+    git -C "$repo" worktree add -q "$wt" "$branch" >>"$log" 2>&1
+  else
+    git -C "$repo" worktree add -q -B "$branch" "$wt" "$start" >>"$log" 2>&1
+  fi
+  if [ ! -d "$wt/.memory" ]; then
     echo "[FAIL] $name: could not create worktree $wt on $branch (is that branch checked out somewhere? see $log)"
     FAILED=1
     continue
   fi
-  before=$(git -C "$wt" rev-parse HEAD)
 
   # Mechanical pruning first, committed by the script: which history to keep
-  # is a rule, not a judgment, so the model is never asked to make it.
+  # is a rule, not a judgment, so the model is never asked to make it. cache/
+  # is excluded from every `git add` here by name, not left to the repo's
+  # .gitignore: the hook engine writes its statistics there during the run.
   if [ -x "$ROTATE" ]; then
-    if "$ROTATE" "$wt" >>"$log" 2>&1 && memory_dirty "$wt"; then
-      git -C "$wt" add -- .memory >>"$log" 2>&1
+    "$ROTATE" "$wt" >>"$log" 2>&1 \
+      || echo "[warn] $name: memory-rotate left at least one file untouched (see $log)"
+    if memory_dirty "$wt"; then
+      git -C "$wt" add -- .memory ':!.memory/cache' >>"$log" 2>&1
       git -C "$wt" commit -q -m "chore(memory): rotate old entries into the archive" >>"$log" 2>&1
     fi
   fi
@@ -204,15 +240,17 @@ for repo in "${REPOS[@]}"; do
   # in a fresh worktree it can be nothing else. Commit it rather than strand it
   # (stranded diaries were what blocked three repos for weeks).
   if memory_dirty "$wt"; then
-    git -C "$wt" add -- .memory >>"$log" 2>&1
+    git -C "$wt" add -- .memory ':!.memory/cache' >>"$log" 2>&1
     git -C "$wt" commit -q -m "chore(memory): weekly hygiene ${TODAY}" >>"$log" 2>&1 \
       && echo "[note] $name: the model left uncommitted .memory changes — committed by the script"
   fi
-  after=$(git -C "$wt" rev-parse HEAD)
 
-  if [ "$before" = "$after" ]; then
+  # Anything to push? Counted against what origin already has, so a commit
+  # kept from a failed push earlier today is pushed even if this run adds none.
+  ahead=$(git -C "$wt" rev-list --count "$pushed..HEAD" 2>/dev/null || echo 0)
+  if [ "$ahead" -eq 0 ]; then
     git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
-    [ "$reused" -eq 0 ] && git -C "$repo" branch -q -D "$branch" 2>/dev/null
+    if [ "$how" = new ]; then git -C "$repo" branch -q -D "$branch" 2>/dev/null; fi
     if [ "$claude_rc" -ne 0 ]; then
       echo "[FAIL] $name: claude exited $claude_rc and nothing was committed (see $log)"
       FAILED=1
@@ -221,13 +259,15 @@ for repo in "${REPOS[@]}"; do
     fi
     continue
   fi
-  [ "$claude_rc" -ne 0 ] && echo "[warn] $name: claude exited $claude_rc — pushing what was committed (see $log)"
+  if [ "$claude_rc" -ne 0 ]; then
+    echo "[warn] $name: claude exited $claude_rc — pushing what was committed (see $log)"
+  fi
 
   # Push, then PR. Order matters and so does the failure handling: a pushed
   # branch with no PR is an ORPHAN nobody is asked to merge. That exact trap
   # bit kit-propagate on 2026-08-27, so name it loudly rather than swallow it.
   if ! "$SAFE_PUSH" -C "$wt" -u origin "$branch" >>"$log" 2>&1; then
-    echo "[FAIL] $name: commit made on $branch but push FAILED — no PR; the commit is kept on the local branch (see $log)"
+    echo "[FAIL] $name: commit made on $branch but push FAILED — no PR; the commit is kept on the local branch, and a rerun today retries the push (see $log)"
     git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
     FAILED=1
     continue
@@ -242,16 +282,24 @@ Run log: \`.memory/cache/hygiene-${TODAY}.log\` (gitignored).
 
 Merge is yours. While this PR is open, later weekly runs add their commit here
 instead of opening another."
+  pr_ok=1
   pr_url=$( cd "$wt" && "$GH" pr list --head "$branch" --state open --json url -q '.[0].url' 2>/dev/null )
   if [ -n "$pr_url" ]; then
     echo "[PR]   $name: updated $pr_url"
   elif pr_url=$( cd "$wt" && "$GH" pr create --base "$base" --head "$branch" \
                    --title "chore(memory): weekly hygiene ${TODAY}" --body "$pr_body" 2>&1 ); then
     echo "[PR]   $name: $pr_url"
+  elif printf '%s' "$pr_url" | grep -q "already exists"; then
+    # The listing failed but the PR is there: the push updated it.
+    echo "[PR]   $name: updated the open PR for $branch"
   else
     echo "[FAIL] $name: branch $branch PUSHED but PR creation failed — orphan branch, open the PR by hand: $pr_url"
     FAILED=1
+    pr_ok=0
   fi
   git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1
+  # Origin has the branch now; a local copy per week would only pile up, and
+  # a leftover one would be mistaken for an unpushed commit by a later run.
+  if [ "$pr_ok" -eq 1 ]; then git -C "$repo" branch -q -D "$branch" 2>/dev/null; fi
 done
 exit "$FAILED"
