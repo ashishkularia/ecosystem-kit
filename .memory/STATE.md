@@ -29,7 +29,7 @@ regardless of task.
 - `engine/hooks/` — Python hook engine (stdlib only) + `tests/` (unittest; never installed)
 - `templates/` — settings.json, settings.local.json, CLAUDE.md, gitignore snippet,
   memory roster templates, commands, agents, skills, contexts README, references
-- `profiles/` — mylantite, grade5, meritick, homelab, devcontainer, percale kit.json profiles
+- `profiles/` — mylantite, grade5, meritick, homelab, devcontainer, percale, ticketyboo kit.json profiles
 - `installer/` — `install.sh TARGET_DIR PROFILE` (full install, idempotent, never
   clobbers knowledge) and `update.sh TARGET_DIR` (engine+skills refresh only)
 - `scripts/health-check.sh [TARGET_DIR]` — generic v2 health check for any installed repo
