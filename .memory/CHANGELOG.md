@@ -1,5 +1,8 @@
 # CHANGELOG — ecosystem-kit
 
+- 2026-12-16 — **`profiles/ticketyboo.json` added — a seventh installed repo.**
+  Laravel with a Blade website and a React CRM. Its gates carry the repo's NDIS
+  and privacy rules.
 - 2026-12-02 — The agent and skill roster is rebuilt for how Claude Code loads
   them now. `/dev` is the development process itself (it no longer reads a
   conductor file); `reviewer` and `qa` are real subagents with `name` and

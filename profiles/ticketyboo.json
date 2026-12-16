@@ -1,0 +1,108 @@
+{
+  "kit_version": "1.0.0",
+  "project": "ticketyboo",
+  "stack": "laravel-react",
+  "_note": "Public website (Blade, no Livewire) and CRM (React SPA) for an NDIS registration consultancy; one Laravel codebase, one database. Ticketyboo is a codename: the brand is a placeholder. Stack decided by the owner 2026-12-16. The framework lands in the skeleton PR, so until then the gate commands have nothing to run against; the source_patterns are Laravel's fixed layout plus mylantite's resources/js, not guesses. App runs inside the ticketyboo_app container hosted by the DevContainer harness.",
+  "protected_branches": ["main", "master"],
+  "branch_types": ["feature", "fix", "hotfix", "bugfix", "chore", "docs", "refactor", "test", "revert"],
+  "merge_is_deploy": false,
+  "ceremony": {
+    "default": "standard",
+    "levels": {
+      "express": ["G1", "G3"],
+      "standard": ["G1", "G3", "G4", "G7"],
+      "full": ["G1", "G2", "G3", "G4", "G5", "G6", "G7"],
+      "critical": ["G1", "G2", "G3", "G4", "G5", "G6", "G7"]
+    }
+  },
+  "gates": {
+    "G1": {
+      "name": "Code Standards",
+      "desc": "Formatting, static analysis, lint and TypeScript types all clean. PASS = zero errors.",
+      "commands": [
+        "docker exec ticketyboo_app ./vendor/bin/pint --test",
+        "docker exec ticketyboo_app ./vendor/bin/phpstan analyse",
+        "docker exec ticketyboo_app npx eslint --no-warn-ignored .",
+        "docker exec ticketyboo_app npx tsc --noEmit"
+      ]
+    },
+    "G2": {
+      "name": "Security and Privacy",
+      "desc": "No OWASP Top 10 violations. Every staff route requires a signed-in user with MFA. Every ability goes through a Policy. Personal information is visible only to roles granted it, and each view or change of it is audit-logged. No participant information is collected or stored. Client data stays in Australia, including what is sent to third-party services. FAIL on any Critical/High finding.",
+      "commands": []
+    },
+    "G3": {
+      "name": "Alignment",
+      "desc": "Implementation matches the original request: complete, no scope creep, solves the stated problem.",
+      "commands": []
+    },
+    "G4": {
+      "name": "Test Coverage",
+      "desc": "PHP and frontend suites green with meaningful assertions. Auth, roles, personal-data access and payment paths are covered, including the refusals.",
+      "commands": [
+        "docker exec ticketyboo_app php artisan test",
+        "docker exec ticketyboo_app npx vitest run"
+      ]
+    },
+    "G5": {
+      "name": "Domain Correctness",
+      "desc": "NDIS rules hold in code and copy: no guaranteed-pass claim, no auditor recommendation or referral (official list only), no plan management offered, document packs traceable to a client's assessment. Pipeline transitions and deadline clocks are correct.",
+      "commands": []
+    },
+    "G6": {
+      "name": "DevOps Readiness",
+      "desc": "Migrations reversible (safe down()) and ordered; new env vars documented in .env.example; new config keys have sensible defaults.",
+      "commands": []
+    },
+    "G7": {
+      "name": "TDD Compliance",
+      "desc": "Red-Green-Refactor followed; no implementation committed without corresponding tests; tests assert behavior, not implementation details.",
+      "commands": []
+    }
+  },
+  "containers": {
+    "app": "ticketyboo_app"
+  },
+  "quality_commands": {
+    "format": [
+      "docker exec ticketyboo_app ./vendor/bin/pint",
+      "docker exec ticketyboo_app npx prettier --write resources/js"
+    ],
+    "lint": [
+      "docker exec ticketyboo_app npx eslint --no-warn-ignored ."
+    ],
+    "typecheck": [
+      "docker exec ticketyboo_app ./vendor/bin/phpstan analyse",
+      "docker exec ticketyboo_app npx tsc --noEmit"
+    ],
+    "test": [
+      "docker exec ticketyboo_app php artisan test",
+      "docker exec ticketyboo_app npx vitest run"
+    ]
+  },
+  "source_patterns": [
+    "^app/.*\\.php$",
+    "^routes/.*\\.php$",
+    "^database/migrations/.*\\.php$",
+    "^resources/views/.*\\.blade\\.php$",
+    "^resources/js/(?!test/).*\\.(ts|tsx|js|jsx)$",
+    "^resources/css/.*\\.css$"
+  ],
+  "domain_map": [],
+  "always_load": [
+    ".memory/STATE.md",
+    ".memory/CONVENTIONS.md",
+    ".memory/GOTCHAS.md"
+  ],
+  "principles": {
+    "tdd": "advise",
+    "fail_fast": "advise",
+    "logging": "advise",
+    "dead_code": "advise",
+    "dry_kiss": "advise"
+  },
+  "artifacts": {
+    "deploy_command": "bash \"$HOME/.claude/bin/deploy-artifacts\" {project} {dir}"
+  },
+  "diary": true
+}
