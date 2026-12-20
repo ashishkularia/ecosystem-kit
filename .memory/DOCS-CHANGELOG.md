@@ -1,5 +1,19 @@
 # DOCS-CHANGELOG — ecosystem-kit
 
+- 2026-12-21 — STATE.md revalidated after 111 days (the longest gap on record;
+  the hygiene run could not touch this repo while it had a dirty checkout, then
+  lost two Mondays to an auth failure). Rewritten, not patched: registry 6→8
+  lines (percale, ticketyboo), profiles 6→7 plus the kit's own, engine suite
+  210→418, templates now 13 commands / 2 agents / 1 skill directory, 12 tools
+  deployed and byte-identical to `tools/`, `vault-sync` added to cron, rollout
+  stamps re-read from each repo's origin default branch (the working trees lag
+  them). Surprises routed to ISSUES rather than corrected silently: propagate
+  skipping grade5 and DevContainer on merged-but-undeleted update branches,
+  two Mondays of failed hygiene auth, a hook daemon orphaned per hygiene
+  worktree, and a test that fails with `TMPDIR` inside a checkout. Closed three
+  ISSUES rows the reads settled (two redeploy owner actions, the `~/.claude/*`
+  sandbox block). VERIFY: no open rows; installer, update, health-check and
+  protected-merge rows re-run and annotated; suite count updated.
 - 2026-08-31 — STATE.md revalidated (busy week, reversing the last two: 13
   substantive commits landed 2026-08-27→08-30 after two quiet weeks; engine
   suite jumped 164→210, hook modules 12→13 (`artifact_sync`), wirings 16→17.
