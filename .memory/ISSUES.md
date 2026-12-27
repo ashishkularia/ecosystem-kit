@@ -2,6 +2,32 @@
 
 Format: `- [ ] YYYY-MM-DD — description (context)`
 
+- [ ] 2026-12-28 — The machine-layer cron logs carry no timestamps, so a line
+      cannot be placed in time. Only `weekly-hygiene` writes dated headers
+      (`=== weekly-hygiene <date> ===`); the tails of `kit-propagate-cron.log`,
+      `pr-rebase-cron.log`, `prune-branches-cron.log`, `vault-sync-cron.log` and
+      `pr-poller-cron.log` have none. Two costs seen this run. (1) The poller's
+      log is 381 identical lines, "no token file at ~/.secrets/github-pat", and
+      reads as an outage — it is all from 2026-07-29, before the token file
+      existed (file mtime 18:30, token 18:32); the poller is silent when it
+      works, so a log that stopped growing looks the same as one that is still
+      failing (GOTCHAS 2026-12-28). (2) "57 then 59 skip lines" in the propagate
+      log cannot be turned into days, so the length of an outage can only be read
+      from git. `pr-rebase`'s log also holds two `resolver failed: … timed out
+      after 5400 s` lines (mylantite_app #206 and #333) — a 90-minute agent run
+      each, when they happened unknown. Fix shape: one `log()` helper per tool
+      that prefixes an ISO time; no behaviour change. S, low risk; each tool
+      needs `bootstrap-machine.sh` to deploy it.
+- [ ] 2026-12-28 — `scripts/health-check.sh` measures diary freshness by file
+      mtime (line 366), so in any fresh clone or worktree — every hygiene run —
+      it reports "newest diary entry is 0 day(s) old" however old the newest
+      entry is (this run: the newest was dated 2026-12-21, health-check said 0
+      days). The check is blind exactly where it runs weekly, and a repo with no
+      diary in a week passes after any `git clone`. Fix: take the date from the
+      `YYYY-MM-DD` filename prefix (branch-scoped names carry it too) and fall back
+      to mtime only when a file has none. S; needs a test in the health-check
+      fixture set.
+
 - [ ] 2026-12-21 — `kit-propagate` never updates a repo whose last kit-update PR
       has MERGED but whose `chore/kit-update-*` branch is still on the remote:
       it skips on ANY `refs/remotes/origin/chore/kit-update-*` ref
@@ -22,6 +48,13 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       merged-but-undeleted case by name. Needs a test with a merged PR whose
       branch is still on origin. *(Found by following the propagate log's
       "already pending" lines to PRs that had merged.)*
+      *(2026-12-28: a week on, nothing changed. Both branches are still on
+      origin, today's 06:37 run skipped both, and the log now holds 59 skip lines
+      for grade5 and 26 for DevContainer. `gh pr list --head <branch> --state all`
+      returns exactly one PR per branch, MERGED (#27, #43) and none open — which
+      is the test the fix would use. The kit repo has the same leftover shape
+      (remote `chore/scratch-in-repo`, `feat/obsidian-vault`; PRs #47, #53
+      merged) but propagate skips its own path, so it costs nothing there.)*
 - [ ] 2026-12-21 — `weekly-hygiene` lost two Mondays, 2026-12-07 and 2026-12-14
       (`[FAIL] auth: headless claude cannot authenticate — no repo was touched`),
       then ran normally on 2026-12-21 with `~/.secrets/claude-oauth-token`
@@ -35,6 +68,10 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       in the FAIL message, and retry once after a pause before giving up.
       Whether a failure should also notify anyone (the November token failure
       went unseen for a month) is the owner's call.
+      *(2026-12-28: a second normal Monday. All eight lines ran on 12-21, and
+      six repos had PRs open from today's run when read, with the token file
+      still the one from 12-02. That fits a transient failure, so the two lost
+      weeks were most likely not a revoked token — the log still cannot say.)*
 - [ ] 2026-12-21 — `test_docs_contract_diary_scope.NonGitTest` assumes the temp
       dir is outside any git checkout. With `TMPDIR` inside one — where the
       scratch rule puts it (`.claude/scratch/`) — git finds the enclosing repo,
@@ -58,6 +95,8 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       DevContainer, mylantite, grade5, meritick, percale and homeassistant all
       still carry the four old agents. grade5 and DevContainer also cannot
       receive the update that delivers the rest, because of the entry above.)*
+      *(2026-12-28: 26 days, still no movement — the same six default branches,
+      read again; ticketyboo is the only clean one.)*
 - [ ] 2026-12-02 — Two kit-seeded knowledge files keep the old roster alive
       even where nothing else does, because `update.sh` never touches
       `.memory/`: `.memory/references/team-member-protocol.md` (names the
@@ -71,6 +110,8 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       it, and fixing `da-checklist.md` line 5, is the cheapest step: the next
       update then retires the old agents and flat skills in any repo that has
       not edited them.)*
+      *(2026-12-28: unchanged — `cat-file` finds `team-member-protocol.md` on the
+      default branch of the same six repos, and none on ticketyboo's.)*
 - [ ] 2026-12-02 — `health-check.sh` now WARNs in every repo that keeps the old
       agents and flat skills, since none of them loads. That is intended (it is
       the to-do list for the row above) but it lowers each repo's score until
@@ -95,7 +136,7 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       `diary/2026-09-28.md`. They no longer block anything; each is a real
       diary entry, so commit or delete them in their own repos.
       *(2026-12-21: DevContainer's is tracked and clean now. grade5's and
-      meritick's are still untracked.)*
+      meritick's are still untracked. 2026-12-28: still untracked, both.)*
 - [ ] 2026-12-01 — mylantite caps its CHANGELOG and DOCS-CHANGELOG at 100
       one-liners by its own architecture test (`MemoryLedgerArchitectureTest`)
       and treats `git log` as the history. `memory-rotate` finds nothing to
@@ -118,6 +159,10 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
       after 06:50 was homeassistant's `ISSUES.md` at 07:02, after that repo's
       run had finished, and its content is the owner's own session notes. One
       day's data, from a prompt that says "read only"; keep the row open.)*
+      *(2026-12-28, second week: `find -newermt '2026-12-28 06:00'` over each live
+      checkout's `.memory/` outside `cache/` returns nothing for all seven repos,
+      read after six of this morning's runs had finished. Two weeks clean; the
+      grant is still unenforced.)*
 - [ ] 2026-12-01 — If the same-day hygiene branch already exists on origin
       with no open PR (a PR merged and its branch left behind, on the same
       day as a second run), the run cuts a fresh local branch of the same name
@@ -184,7 +229,7 @@ Format: `- [ ] YYYY-MM-DD — description (context)`
 - [x] 2026-09-02 — RESOLVED (same day): `weekly-hygiene` committed to the local default branch and never pushed, so `main` went one commit ahead every Monday; the next PR merge on GitHub then made it DIVERGE, and `kit-propagate` aborts unless the kit checkout is on a synced `main`. **19 of 27 propagate runs aborted on exactly this** — propagation failed more often than it worked, visible only in `~/.claude/kit-propagate-cron.log`, and only the owner could clear it (Claude is barred from `main` by `guard_protected_merge`, correctly). Hygiene now commits on `chore/hygiene-<date>` and opens a PR. *(Found 2026-09-02 while the owner asked why they kept having to rebase by hand.)*
 - [ ] 2026-09-02 — `start-remote-sessions.sh` treats any existing `claude-<repo>` tmux session as healthy (`tmux has-session`), so a session WEDGED on a prompt — the first-run folder-trust dialog, most likely — satisfies the check forever: the launcher reports `[live] already running` and never relaunches it. The repo then has a session that looks fine and does nothing until the next reboot kills tmux. Observed on percale 2026-09-02: the owner trusted the folder in a different instance, and the tmux session sat on its already-rendered prompt with 0 history entries. Candidate fix: check the pane is not sitting on a prompt (`tmux capture-pane` for the trust dialog), or record session health rather than mere existence. Same failure class as the hygiene/propagate seam above — automation reporting success while doing nothing.
 - [x] 2026-08-01 — RESOLVED (same day): the kit now runs on itself — `.claude/kit.json` from `profiles/ecosystem-kit.json`, and `.claude/settings.json` wiring the full hook roster at `engine/hooks/_client.py` (the LIVE source; a copy would drift from the engine under development). `health-check.sh` derives the hooks dir from the wiring, so one script covers both layouts. Self-check went 55%/6 ERRs -> 100%/21 checks. Running it on itself immediately found a real bug (daemon staleness ignored `kit.json`).
-- [ ] 2026-08-01 — Machine-wide daemon sprawl: 10+ `_daemon.py` processes are alive from repos and worktrees, some since 2026-07-23, several for paths that no longer exist (`/tmp/tmp.6OmwgctqXx`, deleted worktrees). Each holds hook code from its start date. The 2026-08-01 staleness fix retires a daemon the moment its own hook files change, so these will now age out on first use — but a daemon for a DELETED path never gets a request and never exits. Consider a reaper in `prune-stale-branches` (or the daemon self-exiting after N idle hours). *(Observed while testing the staleness changeover.)* *2026-12-21 hygiene: no longer just history — it is now a weekly source. Since 2026-12-01 `weekly-hygiene` works in a throwaway worktree (`~/worktrees/hygiene-<repo>`); the run's first hook call starts a daemon for that path and removing the worktree orphans it. This morning six were alive for deleted `hygiene-{DevContainer,grade5,homeassistant,meritick,mylantite,percale}` worktrees, next to five for live checkouts; this run's worktree adds a seventh when it goes. About seven more every Monday, none ever to exit. Smallest fix: `python3 <worktree>/.claude/hooks/_daemon.py stop` (`engine/hooks/_daemon.py stop` for this repo) before each `git worktree remove` in `tools/weekly-hygiene` (lines 243, 294, 313, 342); `stop` exists. A daemon that exits when its project root disappears would also cover every other worktree. The orphans were not killed: the hygiene run did not start them.*
+- [ ] 2026-08-01 — Machine-wide daemon sprawl: 10+ `_daemon.py` processes are alive from repos and worktrees, some since 2026-07-23, several for paths that no longer exist (`/tmp/tmp.6OmwgctqXx`, deleted worktrees). Each holds hook code from its start date. The 2026-08-01 staleness fix retires a daemon the moment its own hook files change, so these will now age out on first use — but a daemon for a DELETED path never gets a request and never exits. Consider a reaper in `prune-stale-branches` (or the daemon self-exiting after N idle hours). *(Observed while testing the staleness changeover.)* *2026-12-21 hygiene: no longer just history — it is now a weekly source. Since 2026-12-01 `weekly-hygiene` works in a throwaway worktree (`~/worktrees/hygiene-<repo>`); the run's first hook call starts a daemon for that path and removing the worktree orphans it. This morning six were alive for deleted `hygiene-{DevContainer,grade5,homeassistant,meritick,mylantite,percale}` worktrees, next to five for live checkouts; this run's worktree adds a seventh when it goes. About seven more every Monday, none ever to exit. Smallest fix: `python3 <worktree>/.claude/hooks/_daemon.py stop` (`engine/hooks/_daemon.py stop` for this repo) before each `git worktree remove` in `tools/weekly-hygiene` (lines 243, 294, 313, 342); `stop` exists. A daemon that exits when its project root disappears would also cover every other worktree. The orphans were not killed: the hygiene run did not start them.* *2026-12-28 hygiene: counted, not guessed — 19 `_daemon.py` processes alive: 4 for live checkouts, 2 for this run's worktree path, 13 for hygiene worktrees that are gone (six repos x two Mondays, plus ticketyboo's from 12-21). The rate is eight a Monday, one per registry line, not seven. Still no kill: they are not this run's to stop.*
 - [ ] 2026-07-23 — `update.sh` refreshes `templates/skills/` into targets by overwrite; a project-customized skill file gets replaced (changed files are listed in the output, but not backed up). Decide whether skills need a skip-if-locally-modified mode or move customizable skills out of the refresh set. *(2026-08-01 hygiene: urgency raised — kit-propagate now runs update.sh daily against every registered repo, so a customized skill would be silently clobbered inside an auto-PR; owner review is the only backstop.)*
 - [x] 2026-07-23 — RESOLVED (verification pass, same day): `.memory/cache/.gitignore` now contains `*` + `!.gitignore` and the root-level `.memory/cache/` ignore line is gone from the snippet (and scrubbed by install.sh where a previous install appended it), so the `.gitignore` is tracked and `cache/` survives clones. install.sh also seeds `.gitkeep` into empty `diary/`/`auto/`; health-check downgrades a missing `cache/` to WARN (hooks recreate it on demand).
 - [ ] 2026-07-23 — Daemon cannot run when the repo path is deep: AF_UNIX sun_path limit (~107 chars) makes `_daemon.py` disable itself for nested checkouts (worktrees, CI workspaces, scratch rehearsals); clients silently pay direct-exec cost on every hook call and health-check always WARNs. Graceful degradation verified safe (fail-open/fail-closed semantics hold). Optional hardening: fall back to a short hashed socket path like `/tmp/ck-<md5(PROJECT_ROOT)[:12]>.sock` with an owning-root handshake. *(2026-08-01 hygiene: registered repos actually live nested — `/home/ubuntu/DevContainer/<repo>` + `/home/ubuntu/homeassistant` — but socket paths are still ~60 chars, well under the limit; all five unaffected.)*
