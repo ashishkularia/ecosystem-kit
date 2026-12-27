@@ -1,5 +1,22 @@
 # DOCS-CHANGELOG — ecosystem-kit
 
+- 2026-12-28 — STATE.md revalidated (a week after the last; no source file has
+  changed since `ff60abf`, only `.memory/`). Counts re-read and unchanged: 13
+  hook modules / 17 wirings, 13 commands, 2 agents, 1 skill directory, 8 profile
+  files, 12 deployed tools byte-identical to `tools/`, crontab unchanged, rollout
+  stamps unchanged. What did move: live checkouts of DevContainer, mylantite,
+  grade5 and meritick caught up to origin; the engine suite runs in 31 s; weekly
+  hygiene ran two Mondays running; the hook-daemon leak is counted as 13 stale
+  processes at eight a Monday (was "about seven"). New ISSUES rows: cron logs
+  carry no timestamps, and `health-check.sh` reads diary age from file mtime.
+  New GOTCHAS line: a cron log's content is not its current state. Existing rows
+  updated, none closed: propagate skipping grade5 and DevContainer (a week
+  later, same cause), hygiene auth (transient, most likely), the roster still
+  unadopted in six repos, stranded diaries, the `--add-dir` write check (two
+  clean weeks). VERIFY: seven of eight rows re-run and annotated, including the
+  two halves left open last week (`git merge` on main for the protected-merge
+  guard; drift detection in health-check).
+
 - 2026-12-21 — STATE.md revalidated after 111 days (the longest gap on record;
   the hygiene run could not touch this repo while it had a dirty checkout, then
   lost two Mondays to an auth failure). Rewritten, not patched: registry 6→8
